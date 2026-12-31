@@ -13,12 +13,13 @@ class SakinaAlarmReceiver : BroadcastReceiver() {
             ACTION_ADHAN_ALARM -> {
                 val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
                 val muezzinId = intent.getStringExtra(EXTRA_MUEZZIN_ID) ?: "alafasy"
-                val muezzin = PrayerTimesClient.muezzinById(muezzinId)
-                SakinaNotificationHelper.showAdhanNotification(context, prayerName, muezzin.nameAr)
-                SakinaSoundController.previewOrPlayAdhan(context.applicationContext, muezzin)
+                AdhanPlaybackService.startAdhan(context.applicationContext, prayerName, muezzinId)
+                // Keep rolling next-day prayer alarms armed automatically
+                SakinaAlarmScheduler.rescheduleAllFromSavedState(context.applicationContext)
             }
 
             ACTION_STOP_ADHAN -> {
+                AdhanPlaybackService.stopAdhan(context.applicationContext)
                 SakinaSoundController.stopAllAudio()
             }
 

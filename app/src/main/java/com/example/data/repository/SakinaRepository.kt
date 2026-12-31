@@ -352,9 +352,9 @@ class SakinaRepository(
 
     // --- 5. SEGREGATED ANONYMOUS SUPPORT ROOMS ---
 
-    fun observeSupportMessages(room: SupportRoom): Flow<List<SupportMessage>> =
+    fun observeSupportMessages(@Suppress("UNUSED_PARAMETER") room: SupportRoom = SupportRoom.UNIFIED): Flow<List<SupportMessage>> =
         db.collection("supportMessages")
-            .whereEqualTo("room", room.name)
+            .whereIn("room", listOf(SupportRoom.UNIFIED.name, SupportRoom.YOUTH.name, SupportRoom.GIRL.name))
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(

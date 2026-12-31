@@ -53,12 +53,12 @@ enum class MoodType(val labelAr: String) {
 }
 
 enum class SupportRoom(val labelAr: String, val anonymousAlias: String) {
-    YOUTH("غرفة فضفضة الشباب", "أخ مجهول"),
-    GIRL("غرفة فضفضة البنات", "أخت مجهولة");
+    UNIFIED("غرفة الفضفضة الموحدة", "مجهول"),
+    YOUTH("غرفة الفضفضة الموحدة", "مجهول"),
+    GIRL("غرفة الفضفضة الموحدة", "مجهول");
 
     companion object {
-        fun fromPersona(persona: UserPersona): SupportRoom =
-            if (persona == UserPersona.GIRL) GIRL else YOUTH
+        fun fromPersona(@Suppress("UNUSED_PARAMETER") persona: UserPersona): SupportRoom = UNIFIED
     }
 }
 

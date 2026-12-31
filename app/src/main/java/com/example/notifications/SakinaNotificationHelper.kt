@@ -32,8 +32,11 @@ object SakinaNotificationHelper {
                 "مواقيت الصلاة والأذان",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "تنبيهات دخول وقت الصلاة وتشغيل صوت الأذان المختار"
+                description = "تنبيهات دخول وقت الصلاة وتشغيل صوت الأذان المختار في الخلفية"
                 enableVibration(true)
+                enableLights(true)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                setSound(null, null) // Audio is played cleanly by AdhanPlaybackService with USAGE_ALARM
             }
 
             val salawatChannel = NotificationChannel(

@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -24,12 +26,14 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +69,7 @@ fun CommunityScreen(
     communityViewModel: CommunityViewModel,
     modifier: Modifier = Modifier
 ) {
-    val activeRoom = remember(persona) { SupportRoom.fromPersona(persona) }
+    val activeRoom = SupportRoom.UNIFIED
     var selectedTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(activeRoom) {
@@ -81,8 +85,8 @@ fun CommunityScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text(activeRoom.labelAr) },
-                icon = { Icon(Icons.Rounded.Forum, contentDescription = activeRoom.labelAr, modifier = Modifier.size(18.dp)) }
+                text = { Text("الفضفضة الموحدة") },
+                icon = { Icon(Icons.Rounded.Forum, contentDescription = "غرفة الفضفضة الموحدة", modifier = Modifier.size(18.dp)) }
             )
             Tab(
                 selected = selectedTab == 1,
@@ -98,7 +102,7 @@ fun CommunityScreen(
                 currentUserId = communityViewModel.currentUserId,
                 state = messagesState,
                 isSubmitting = isSubmitting,
-                onSend = { text, clear -> communityViewModel.sendSupportMessage(activeRoom, text, clear) },
+                onSend = { text, clear -> communityViewModel.sendSupportMessage(SupportRoom.UNIFIED, text, clear) },
                 onReport = { communityViewModel.reportSupportMessage(it) },
                 onDeleteOwn = { communityViewModel.deleteOwnSupportMessage(it) }
             )
@@ -126,6 +130,8 @@ private fun AnonymousSupportRoomTab(
     onReport: (SupportMessage) -> Unit,
     onDeleteOwn: (String) -> Unit
 ) {
+    val topicTags = remember { listOf("عام", "فضفضة", "طلب نصيحة", "توبة وثبات", "إنجاز وخير") }
+    var selectedTag by remember { mutableStateOf("فضفضة") }
     var inputText by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -133,7 +139,7 @@ private fun AnonymousSupportRoomTab(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Mandatory Disclaimer Banner
+        // Unified Anonymous Disclaimer Banner
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -148,14 +154,14 @@ private fun AnonymousSupportRoomTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = "تنبيه هام",
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "هوية مجهولة",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "هذه المساحة للدعم المعنوي والفضفضة فقط وليست للفتاوى الشرعية. هويتك مجهولة تماماً وتُفصل الغرفة تلقائياً لـ (${room.labelAr}).",
+                        text = "غرفة واحدة تجمع الجميع بهوية مجهولة تماماً دون إظهار أي اسم أو جنس أو بيانات شخصية. المساحة للدعم المعنوي والكلمة الطيبة فقط وليست للفتاوى الشرعية.",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -163,7 +169,7 @@ private fun AnonymousSupportRoomTab(
             }
         }
 
-        // Anonymous Composer
+        // Anonymous Composer with Topic Tag Selector
         item {
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -175,11 +181,24 @@ private fun AnonymousSupportRoomTab(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(topicTags) { tag ->
+                            FilterChip(
+                                selected = selectedTag == tag,
+                                onClick = { selectedTag = tag },
+                                label = { Text(tag, style = MaterialTheme.typography.labelMedium) },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("support_tag_$tag")
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = inputText,
-                        onValueChange = { if (it.length <= 500) inputText = it },
-                        label = { Text("فضفض بأمان وهوية مجهولة...") },
-                        placeholder = { Text("اكتب ما يثقل صدرك أو اطلب نصيحة أخوية (يُمنع الروابط والألفاظ المسيئة)") },
+                        onValueChange = { if (it.length <= 480) inputText = it },
+                        label = { Text("اكتب رسالتك بهوية مجهولة...") },
+                        placeholder = { Text("شارك ما في قلبك أو اطلب نصيحة أخوية (يُمنع الروابط والألفاظ المسيئة)") },
                         minLines = 2,
                         maxLines = 4,
                         modifier = Modifier
@@ -187,7 +206,14 @@ private fun AnonymousSupportRoomTab(
                             .testTag("support_message_input")
                     )
                     Button(
-                        onClick = { onSend(inputText) { inputText = "" } },
+                        onClick = {
+                            val composed = if (selectedTag == "عام") {
+                                inputText.trim()
+                            } else {
+                                "[$selectedTag] ${inputText.trim()}"
+                            }
+                            onSend(composed) { inputText = "" }
+                        },
                         enabled = !isSubmitting && inputText.trim().length >= 3,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -253,6 +279,14 @@ private fun AnonymousSupportRoomTab(
                     items(state.data, key = { it.id }) { msg ->
                         val isOwner = msg.authorUid == currentUserId
                         val alreadyReported = msg.reportedByUids.contains(currentUserId)
+                        val parsedTag = remember(msg.content) {
+                            if (msg.content.startsWith("[") && msg.content.contains("] ")) {
+                                val end = msg.content.indexOf("] ")
+                                msg.content.substring(1, end) to msg.content.substring(end + 2)
+                            } else {
+                                null to msg.content
+                            }
+                        }
 
                         Card(
                             shape = RoundedCornerShape(18.dp),
@@ -269,11 +303,29 @@ private fun AnonymousSupportRoomTab(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (isOwner) "${room.anonymousAlias} (رسالتك)" else room.anonymousAlias,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isOwner) "مجهول (رسالتك)" else "شخص مجهول",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        parsedTag.first?.let { badge ->
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Row {
                                         if (isOwner) {
                                             IconButton(
@@ -302,7 +354,7 @@ private fun AnonymousSupportRoomTab(
                                     }
                                 }
                                 Text(
-                                    text = msg.content,
+                                    text = parsedTag.second,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

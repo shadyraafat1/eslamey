@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,42 +17,64 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.content.AdhkarFavoritesStore
+import com.example.data.content.AdhkarLibrary
 import com.example.data.content.AuthenticContent
-import com.example.data.content.DhikrItem
+import com.example.data.content.DhikrCategory
+import com.example.data.content.LibraryDhikrItem
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.StatusOnTimeGreen
 
@@ -61,145 +85,575 @@ fun AdhkarScreen(
     onDhikrCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     val counts = remember { mutableStateMapOf<String, Int>() }
+    val favoriteIds by AdhkarFavoritesStore.favoriteIds.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        AdhkarFavoritesStore.ensureLoaded(context)
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("الصباح") },
-                icon = { Icon(Icons.Rounded.WbSunny, contentDescription = "أذكار الصباح", modifier = Modifier.size(18.dp)) }
+                text = { Text("الأذكار (${AdhkarLibrary.allAdhkar.size})") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = "مكتبة الأذكار الشاملة",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("adhkar_tab_library")
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("المساء") },
-                icon = { Icon(Icons.Rounded.NightsStay, contentDescription = "أذكار المساء", modifier = Modifier.size(18.dp)) }
+                text = { Text("السبحة") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.TouchApp,
+                        contentDescription = "السبحة الإلكترونية",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("adhkar_tab_tasbih")
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("السبحة") },
-                icon = { Icon(Icons.Rounded.TouchApp, contentDescription = "السبحة الإلكترونية", modifier = Modifier.size(18.dp)) }
+                text = { Text("أسماء الله") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "أسماء الله الحسنى",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                modifier = Modifier.testTag("adhkar_tab_names")
             )
         }
 
         when (selectedTab) {
-            0 -> AdhkarList(
-                items = AuthenticContent.morningAdhkar,
+            0 -> AdhkarLibraryView(
                 counts = counts,
+                favoriteIds = favoriteIds,
+                onToggleFavorite = { id -> AdhkarFavoritesStore.toggleFavorite(context, id) },
                 onDhikrCompleted = onDhikrCompleted
             )
 
-            1 -> AdhkarList(
-                items = AuthenticContent.eveningAdhkar,
-                counts = counts,
-                onDhikrCompleted = onDhikrCompleted
-            )
-
-            else -> ElectronicTasbihView(
+            1 -> ElectronicTasbihView(
                 lifetimeCount = tasbihLifetimeCount,
                 onIncrement = onTasbihIncrement
             )
+
+            else -> NamesOfAllahView()
         }
     }
 }
 
 @Composable
-private fun AdhkarList(
-    items: List<DhikrItem>,
+private fun AdhkarLibraryView(
     counts: MutableMap<String, Int>,
+    favoriteIds: Set<String>,
+    onToggleFavorite: (String) -> Unit,
     onDhikrCompleted: () -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
+
+    var selectedCategory by remember { mutableStateOf(DhikrCategory.MORNING) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val categoryBaseItems = remember(selectedCategory, favoriteIds) {
+        when (selectedCategory) {
+            DhikrCategory.ALL -> AdhkarLibrary.allAdhkar
+            DhikrCategory.FAVORITES -> AdhkarLibrary.allAdhkar.filter { it.id in favoriteIds }
+            else -> AdhkarLibrary.allAdhkar.filter { it.category == selectedCategory }
+        }
+    }
+
+    val filteredItems = remember(categoryBaseItems, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            categoryBaseItems
+        } else {
+            AdhkarLibrary.allAdhkar.filter {
+                it.title.contains(q, ignoreCase = true) ||
+                    it.text.contains(q, ignoreCase = true) ||
+                    it.benefit.contains(q, ignoreCase = true) ||
+                    it.category.labelAr.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val completedInCategory = categoryBaseItems.count { (counts[it.id] ?: 0) >= it.targetCount }
+    val progressFraction = if (categoryBaseItems.isEmpty()) 0f
+    else completedInCategory.toFloat() / categoryBaseItems.size.toFloat()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(items, key = { it.id }) { dhikr ->
-            val current = counts[dhikr.id] ?: 0
-            val completed = current >= dhikr.targetCount
-
-            Card(
-                onClick = {
-                    if (!completed) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val next = current + 1
-                        counts[dhikr.id] = next
-                        if (next == dhikr.targetCount) {
-                            onDhikrCompleted()
+        // Search Bar
+        item {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("ابحث في الأذكار والأدعية والفضل...") },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = "بحث")
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
                         }
                     }
                 },
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (completed) StatusOnTimeGreen.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (completed) StatusOnTimeGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                ),
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("dhikr_card_${dhikr.id}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .testTag("adhkar_search_input")
+            )
+        }
+
+        // Category Chips with Item Counts
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(DhikrCategory.entries) { category ->
+                    val count = when (category) {
+                        DhikrCategory.ALL -> AdhkarLibrary.allAdhkar.size
+                        DhikrCategory.FAVORITES -> favoriteIds.size
+                        else -> AdhkarLibrary.allAdhkar.count { it.category == category }
+                    }
+                    FilterChip(
+                        selected = searchQuery.isBlank() && selectedCategory == category,
+                        onClick = {
+                            searchQuery = ""
+                            selectedCategory = category
+                        },
+                        label = { Text("${category.labelAr} ($count)") },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("dhikr_category_${category.id}")
+                    )
+                }
+            }
+        }
+
+        // Category Progress Summary Card
+        if (searchQuery.isBlank() && categoryBaseItems.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = dhikr.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.primary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.primaryContainer
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (completed) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = selectedCategory.labelAr,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "أنجزت $completedInCategory من ${categoryBaseItems.size} أذكار",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                )
+                            }
+                            if (completedInCategory > 0 || categoryBaseItems.any { (counts[it.id] ?: 0) > 0 }) {
+                                TextButton(
+                                    onClick = {
+                                        categoryBaseItems.forEach { counts[it.id] = 0 }
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("dhikr_reset_category_button")
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "مكتمل",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
+                                    Text("إعادة ضبط")
                                 }
-                                Text(
-                                    text = "$current / ${dhikr.targetCount}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (completed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
-                                )
                             }
                         }
+                        LinearProgressIndicator(
+                            progress = { progressFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
                     }
+                }
+            }
+        }
 
-                    Text(
-                        text = dhikr.text,
-                        fontFamily = AmiriFontFamily,
-                        fontSize = 21.sp,
-                        lineHeight = 36.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+        // Empty State (Favorites or Search)
+        if (filteredItems.isEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedCategory == DhikrCategory.FAVORITES) Icons.Rounded.FavoriteBorder else Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = if (selectedCategory == DhikrCategory.FAVORITES) {
+                                "لم تضف أذكاراً إلى المفضلة بعد"
+                            } else {
+                                "لا توجد نتائج مطابقة لـ «$searchQuery»"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = if (selectedCategory == DhikrCategory.FAVORITES) {
+                                "اضغط على أيقونة القلب في أي ذكر لحفظه هنا والرجوع إليه سريعاً."
+                            } else {
+                                "جرّب البحث بكلمة أخرى مثل: الرزق، النوم، الكرب، أو الاستغفار."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredItems, key = { it.id }) { dhikr ->
+                LibraryDhikrCard(
+                    dhikr = dhikr,
+                    currentCount = counts[dhikr.id] ?: 0,
+                    isFavorite = dhikr.id in favoriteIds,
+                    showCategoryTag = selectedCategory == DhikrCategory.ALL ||
+                        selectedCategory == DhikrCategory.FAVORITES ||
+                        searchQuery.isNotBlank(),
+                    onTapIncrement = {
+                        val current = counts[dhikr.id] ?: 0
+                        if (current < dhikr.targetCount) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = current + 1
+                            counts[dhikr.id] = next
+                            if (next == dhikr.targetCount) {
+                                onDhikrCompleted()
+                            }
+                        }
+                    },
+                    onResetSingle = { counts[dhikr.id] = 0 },
+                    onToggleFavorite = { onToggleFavorite(dhikr.id) },
+                    onCopy = {
+                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.source})"
+                        clipboard.setText(AnnotatedString(shareText))
+                        Toast.makeText(context, "تم نسخ الذكر بنجاح", Toast.LENGTH_SHORT).show()
+                    },
+                    onShare = {
+                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.source})\n— من تطبيق سكينة"
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "مشاركة الذكر"))
+                    }
+                )
+            }
+        }
+    }
+}
 
+@Composable
+private fun LibraryDhikrCard(
+    dhikr: LibraryDhikrItem,
+    currentCount: Int,
+    isFavorite: Boolean,
+    showCategoryTag: Boolean,
+    onTapIncrement: () -> Unit,
+    onResetSingle: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit
+) {
+    val completed = currentCount >= dhikr.targetCount
+
+    Card(
+        onClick = onTapIncrement,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (completed) StatusOnTimeGreen.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            1.dp,
+            if (completed) StatusOnTimeGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dhikr_card_${dhikr.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${dhikr.benefit} (${dhikr.source})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = dhikr.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.primary
                     )
+                    if (showCategoryTag) {
+                        Text(
+                            text = dhikr.category.labelAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (completed) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "مكتمل",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = "$currentCount / ${dhikr.targetCount}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (completed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = dhikr.text,
+                fontFamily = AmiriFontFamily,
+                fontSize = 21.sp,
+                lineHeight = 36.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = "${dhikr.benefit} (${dhikr.source})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (completed) "تقبّل الله منك ✓" else "اضغط على البطاقة للعدّ",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                )
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (currentCount > 0) {
+                        IconButton(
+                            onClick = onResetSingle,
+                            modifier = Modifier.testTag("dhikr_reset_${dhikr.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "إعادة عدّ ${dhikr.title}",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.testTag("dhikr_fav_${dhikr.id}")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (isFavorite) "إزالة من المفضلة" else "إضافة للمفضلة",
+                            tint = if (isFavorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onCopy,
+                        modifier = Modifier.testTag("dhikr_copy_${dhikr.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "نسخ الذكر",
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onShare,
+                        modifier = Modifier.testTag("dhikr_share_${dhikr.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = "مشاركة الذكر",
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NamesOfAllahView() {
+    var query by remember { mutableStateOf("") }
+    val filteredNames = remember(query) {
+        val q = query.trim()
+        if (q.isEmpty()) AdhkarLibrary.ninetyNineNames
+        else AdhkarLibrary.ninetyNineNames.filter {
+            it.nameAr.contains(q, ignoreCase = true) ||
+                it.meaningAr.contains(q, ignoreCase = true) ||
+                it.number.toString() == q
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "«إِنَّ لِلَّهِ تِسْعَةً وَتِسْعِينَ اسْمًا مِائَةً إِلَّا وَاحِدًا، مَنْ أَحْصَاهَا دَخَلَ الْجَنَّةَ» — متفق عليه",
+                    fontFamily = AmiriFontFamily,
+                    fontSize = 17.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                )
+            }
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("ابحث باسم من أسماء الله أو معناه...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "بحث") },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "مسح")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("allah_names_search_input")
+            )
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 156.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(filteredNames, key = { it.number }) { item ->
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "${item.number}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                        Text(
+                            text = item.nameAr,
+                            fontFamily = AmiriFontFamily,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = item.meaningAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            lineHeight = 18.sp
+                        )
+                    }
                 }
             }
         }
@@ -243,7 +697,7 @@ private fun ElectronicTasbihView(
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(33, 99, 0).forEach { goal ->
+                listOf(33, 99, 100, 0).forEach { goal ->
                     FilterChip(
                         selected = target == goal,
                         onClick = { target = goal },

@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
@@ -37,12 +39,15 @@ import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -61,6 +66,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,11 +77,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.audio.OfflineAudioCache
 import com.example.data.model.UserProfile
@@ -140,12 +150,32 @@ fun PrayerAdhanScreen(
     }
     val activeCityTitle = gpsLocationLabel ?: "${selectedCity.nameAr}، ${selectedCity.countryAr}"
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasNotifPermission by remember {
         mutableStateOf(SakinaNotificationHelper.hasNotificationPermission(context))
     }
+    var canExactAlarm by remember {
+        mutableStateOf(SakinaAlarmScheduler.canScheduleExactAlarms(context))
+    }
+    var ignoringBattery by remember {
+        mutableStateOf(SakinaAlarmScheduler.isIgnoringBatteryOptimizations(context))
+    }
+    var bgTestStatus by remember { mutableStateOf<String?>(null) }
     var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var isDetectingGps by remember { mutableStateOf(false) }
     var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotifPermission = SakinaNotificationHelper.hasNotificationPermission(context)
+                canExactAlarm = SakinaAlarmScheduler.canScheduleExactAlarms(context)
+                ignoringBattery = SakinaAlarmScheduler.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun fetchGpsTimingsNow() {
         scope.launch {
@@ -722,6 +752,184 @@ fun PrayerAdhanScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("إيقاف")
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5.5 Background Adhan Reliability Center (Prayer Now style)
+            item {
+                val muezzinOfflineKey = OfflineAudioCache.adhanKey(selectedMuezzin.id)
+                val isMuezzinCached = muezzinOfflineKey in downloadedKeys
+                val isMuezzinDownloading = muezzinOfflineKey in downloadingKeys
+                val readyChecks = listOf(
+                    hasNotifPermission,
+                    canExactAlarm,
+                    ignoringBattery,
+                    isMuezzinCached
+                ).count { it }
+
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (readyChecks >= 3) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("adhan_reliability_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VerifiedUser,
+                                        contentDescription = "ضمان عمل الأذان في الخلفية",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(20.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "مركز ضمان عمل الأذان في الخلفية",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "جاهزية الجهاز: $readyChecks / 4 — يعمل حتى لو التطبيق مغلق أو الشاشة مقفولة",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        ReliabilityCheckRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "إشعارات النظام",
+                            subtitle = if (hasNotifPermission) "مفعّلة وجاهزة لإطلاق الأذان" else "اضغط للسماح بالإشعارات",
+                            isReady = hasNotifPermission,
+                            actionLabel = "تفعيل",
+                            testTag = "reliability_notif_btn",
+                            onAction = { requestNotificationPermissionIfNeeded {} }
+                        )
+
+                        ReliabilityCheckRow(
+                            icon = Icons.Rounded.Alarm,
+                            title = "المنبّه الدقيق (Exact Alarm)",
+                            subtitle = if (canExactAlarm) "يؤذن في نفس الثانية بدقة حتى مع وضع السكون" else "فعّل إذن المنبّه الدقيق لتجنب تأخر الأذان",
+                            isReady = canExactAlarm,
+                            actionLabel = "ضبط",
+                            testTag = "reliability_exact_alarm_btn",
+                            onAction = { SakinaAlarmScheduler.openExactAlarmSettings(context) }
+                        )
+
+                        ReliabilityCheckRow(
+                            icon = Icons.Rounded.BatteryChargingFull,
+                            title = "استثناء توفير البطارية",
+                            subtitle = if (ignoringBattery) "النظام لن يوقف خدمة الأذان في الخلفية" else "مهم جداً لهواتف سامسونج وشاومي وأوبو",
+                            isReady = ignoringBattery,
+                            actionLabel = "استثناء",
+                            testTag = "reliability_battery_btn",
+                            onAction = { SakinaAlarmScheduler.requestIgnoreBatteryOptimizations(context) }
+                        )
+
+                        ReliabilityCheckRow(
+                            icon = if (isMuezzinCached) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                            title = "صوت ${selectedMuezzin.nameAr} بدون إنترنت",
+                            subtitle = when {
+                                isMuezzinCached -> "محفوظ محلياً — يؤذن فوراً حتى بدون شبكة"
+                                isMuezzinDownloading -> "جاري تحميل صوت المؤذن الآن..."
+                                else -> "يُنصح بحفظه ليؤذن حتى لو انقطع الإنترنت"
+                            },
+                            isReady = isMuezzinCached,
+                            actionLabel = if (isMuezzinDownloading) "تحميل..." else "حفظ",
+                            testTag = "reliability_cache_adhan_btn",
+                            onAction = {
+                                if (!isMuezzinDownloading && !isMuezzinCached) {
+                                    prayerAdhanViewModel.downloadMuezzinOffline(context, selectedMuezzin)
+                                }
+                            }
+                        )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            OutlinedButton(
+                                onClick = { SakinaAlarmScheduler.openFullScreenIntentSettings(context) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("reliability_fullscreen_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInFull,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("إعدادات الظهور على شاشة القفل")
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                requestNotificationPermissionIfNeeded {
+                                    SakinaAlarmScheduler.scheduleTestBackgroundAdhanIn10Seconds(
+                                        context = context,
+                                        muezzinId = selectedMuezzin.id
+                                    )
+                                    bgTestStatus = "تمت جدولة التجربة! أغلق التطبيق أو اقفل الشاشة الآن، وسيؤذن خلال 10 ثوانٍ."
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("test_background_adhan_10s_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("اختبار الأذان في الخلفية بعد 10 ثوانٍ")
+                        }
+
+                        if (!bgTestStatus.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = bgTestStatus.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(12.dp)
+                                )
                             }
                         }
                     }
@@ -1341,3 +1549,60 @@ private fun MuezzinChoiceRow(
         }
     }
 }
+
+@Composable
+private fun ReliabilityCheckRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    isReady: Boolean,
+    actionLabel: String,
+    testTag: String,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = if (isReady) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+            contentDescription = if (isReady) "جاهز" else "يحتاج تفعيل",
+            tint = if (isReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (!isReady) {
+            OutlinedButton(
+                onClick = onAction,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag(testTag)
+            ) {
+                Text(actionLabel, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+

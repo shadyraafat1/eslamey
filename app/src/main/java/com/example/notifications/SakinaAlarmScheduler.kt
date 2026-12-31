@@ -4,7 +4,11 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import com.example.MainActivity
 import com.example.data.audio.SakinaSoundController
 import com.example.data.remote.AlAdhanTimings
 import com.example.data.remote.PrayerTimesClient
@@ -60,7 +64,7 @@ object SakinaAlarmScheduler {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            scheduleSafe(alarmManager, triggerAt, pending)
+            scheduleAlarmClock(context, alarmManager, triggerAt, pending)
         }
     }
 
@@ -200,9 +204,25 @@ object SakinaAlarmScheduler {
     }
 
     fun triggerTestAdhanNow(context: Context, muezzinId: String) {
-        val muezzin = PrayerTimesClient.muezzinById(muezzinId)
-        SakinaNotificationHelper.showAdhanNotification(context, "تجربة الأذان", muezzin.nameAr)
-        SakinaSoundController.previewOrPlayAdhan(context.applicationContext, muezzin)
+        AdhanPlaybackService.startAdhan(context.applicationContext, "تجربة الأذان", muezzinId)
+    }
+
+    fun scheduleTestBackgroundAdhanIn10Seconds(context: Context, muezzinId: String) {
+        SakinaNotificationHelper.ensureChannels(context)
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val triggerAt = System.currentTimeMillis() + 10_000L
+        val intent = Intent(context, SakinaAlarmReceiver::class.java).apply {
+            action = SakinaAlarmReceiver.ACTION_ADHAN_ALARM
+            putExtra(SakinaAlarmReceiver.EXTRA_PRAYER_NAME, "تجربة الخلفية")
+            putExtra(SakinaAlarmReceiver.EXTRA_MUEZZIN_ID, muezzinId)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            4999,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleAlarmClock(context, alarmManager, triggerAt, pending)
     }
 
     fun triggerTestSalawatNow(context: Context, voiceEnabled: Boolean, phraseIndex: Int) {
@@ -219,6 +239,103 @@ object SakinaAlarmScheduler {
             body = "تنبيهات قبل الصلاة بـ 10 دقائق، أذكار الصباح والمساء، وسنن يوم الجمعة مفعّلة وستُعاد جدولتها تلقائياً بعد إعادة تشغيل الجهاز.",
             notifId = 2015
         )
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.canScheduleExactAlarms()
+        } else {
+            true
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun openExactAlarmSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsSettings(context)
+            }
+        }
+    }
+
+    fun requestIgnoreBatteryOptimizations(context: Context) {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(fallback)
+            } catch (_: Exception) {
+                openAppDetailsSettings(context)
+            }
+        }
+    }
+
+    fun openFullScreenIntentSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsSettings(context)
+            }
+        } else {
+            openAppDetailsSettings(context)
+        }
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun scheduleAlarmClock(
+        context: Context,
+        alarmManager: AlarmManager,
+        triggerAtMillis: Long,
+        pendingIntent: PendingIntent
+    ) {
+        val showIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val showPending = PendingIntent.getActivity(
+            context,
+            4990,
+            showIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            val clockInfo = AlarmManager.AlarmClockInfo(triggerAtMillis, showPending)
+            alarmManager.setAlarmClock(clockInfo, pendingIntent)
+        } catch (_: SecurityException) {
+            scheduleSafe(alarmManager, triggerAtMillis, pendingIntent)
+        }
     }
 
     private fun scheduleDailyTime(

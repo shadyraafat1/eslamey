@@ -27,7 +27,7 @@ class CommunityViewModel(
     val currentUserId: String
 ) : ViewModel() {
 
-    private val activeRoom = MutableStateFlow(SupportRoom.YOUTH)
+    private val activeRoom = MutableStateFlow(SupportRoom.UNIFIED)
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()

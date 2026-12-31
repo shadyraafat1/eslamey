@@ -84,7 +84,7 @@ service cloud.firestore {
 
     function isValidSupportMessage(data) {
       return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
-             data.room is string && data.room in ['YOUTH', 'GIRL'] &&
+             data.room is string && data.room in ['UNIFIED', 'YOUTH', 'GIRL'] &&
              data.content is string && data.content.size() >= 3 && data.content.size() <= 500 &&
              data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
              data.reportedByUids is list && data.reportedByUids.size() <= 100 &&
@@ -209,10 +209,10 @@ service cloud.firestore {
       }
     }
 
-    // --- 2. ANONYMOUS SUPPORT ROOMS (SEGREGATED BY ROOM) ---
+    // --- 2. UNIFIED ANONYMOUS SUPPORT ROOM ---
     match /supportMessages/{messageId} {
-      allow get: if isSignedIn() && isValidId(messageId) && existing().room in ['YOUTH', 'GIRL'];
-      allow list: if isSignedIn() && existing().room in ['YOUTH', 'GIRL'];
+      allow get: if isSignedIn() && isValidId(messageId) && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
+      allow list: if isSignedIn() && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
 
       allow create: if isSignedIn() && isValidId(messageId) &&
                        incoming().authorUid == request.auth.uid &&

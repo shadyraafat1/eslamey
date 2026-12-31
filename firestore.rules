@@ -1,0 +1,292 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPrayerStatus(status) {
+      return status is string && status in ['NONE', 'ON_TIME', 'LATE', 'MISSED_MAKEUP'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.persona is string && data.persona in ['YOUTH', 'GIRL', 'KIDS'] &&
+             data.darkMode is bool &&
+             data.onboardingCompleted is bool &&
+             data.quranMinutesPerDay is int && data.quranMinutesPerDay >= 5 && data.quranMinutesPerDay <= 180 &&
+             data.quranPagesCompleted is int && data.quranPagesCompleted >= 0 && data.quranPagesCompleted <= 604 &&
+             data.lastReadSurah is int && data.lastReadSurah >= 1 && data.lastReadSurah <= 114 &&
+             data.goodDeedsPoints is int && data.goodDeedsPoints >= 0 && data.goodDeedsPoints <= 100000 &&
+             data.tasbihTotalCount is int && data.tasbihTotalCount >= 0 && data.tasbihTotalCount <= 10000000 &&
+             data.remindersEnabled is bool &&
+             (!('prayerCityId' in data) || (data.prayerCityId is string && data.prayerCityId.size() >= 1 && data.prayerCityId.size() <= 40)) &&
+             (!('adhanNotificationsEnabled' in data) || data.adhanNotificationsEnabled is bool) &&
+             (!('selectedMuezzinId' in data) || (data.selectedMuezzinId is string && data.selectedMuezzinId.size() >= 1 && data.selectedMuezzinId.size() <= 40)) &&
+             (!('salawatEnabled' in data) || data.salawatEnabled is bool) &&
+             (!('salawatIntervalMinutes' in data) || (data.salawatIntervalMinutes is int && data.salawatIntervalMinutes >= 5 && data.salawatIntervalMinutes <= 240)) &&
+             (!('salawatVoiceEnabled' in data) || data.salawatVoiceEnabled is bool) &&
+             (!('salawatPhraseIndex' in data) || (data.salawatPhraseIndex is int && data.salawatPhraseIndex >= 0 && data.salawatPhraseIndex <= 5)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDailyPrayerLog(data) {
+      return isValidPrayerStatus(data.fajr) &&
+             isValidPrayerStatus(data.dhuhr) &&
+             isValidPrayerStatus(data.asr) &&
+             isValidPrayerStatus(data.maghrib) &&
+             isValidPrayerStatus(data.isha) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMoodCheckIn(data) {
+      return data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20 &&
+             data.moodType is string && data.moodType in ['HAPPY', 'SAD', 'ANXIOUS', 'UPSET', 'APATHY', 'REPENTANCE'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidHabitPlan(data) {
+      return data.habitName is string && data.habitName.size() >= 2 && data.habitName.size() <= 100 &&
+             data.completedDays is list && data.completedDays.size() <= 7 &&
+             (data.completedDays.size() == 0 || data.completedDays[0] is int) &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650 &&
+             data.rescueCount is int && data.rescueCount >= 0 && data.rescueCount <= 10000 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSupportMessage(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.room is string && data.room in ['YOUTH', 'GIRL'] &&
+             data.content is string && data.content.size() >= 3 && data.content.size() <= 500 &&
+             data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
+             data.reportedByUids is list && data.reportedByUids.size() <= 100 &&
+             (data.reportedByUids.size() == 0 || data.reportedByUids[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDuaRequest(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.visibility is string && data.visibility == 'COMMUNITY' &&
+             data.content is string && data.content.size() >= 3 && data.content.size() <= 400 &&
+             data.ameenCount is int && data.ameenCount >= 0 && data.ameenCount <= 1000000 &&
+             data.ameenByUids is list && data.ameenByUids.size() <= 500 &&
+             (data.ameenByUids.size() == 0 || data.ameenByUids[0] is string) &&
+             data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
+             data.reportedByUids is list && data.reportedByUids.size() <= 100 &&
+             (data.reportedByUids.size() == 0 || data.reportedByUids[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- 1. USER PROFILE & SUBCOLLECTIONS ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'persona', 'darkMode', 'onboardingCompleted',
+                         'quranMinutesPerDay', 'quranPagesCompleted', 'lastReadSurah',
+                         'goodDeedsPoints', 'tasbihTotalCount', 'remindersEnabled',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'persona', 'darkMode', 'onboardingCompleted',
+                         'quranMinutesPerDay', 'quranPagesCompleted', 'lastReadSurah',
+                         'goodDeedsPoints', 'tasbihTotalCount', 'remindersEnabled',
+                         'prayerCityId', 'adhanNotificationsEnabled', 'selectedMuezzinId',
+                         'salawatEnabled', 'salawatIntervalMinutes', 'salawatVoiceEnabled',
+                         'salawatPhraseIndex',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'persona', 'darkMode', 'onboardingCompleted',
+                         'quranMinutesPerDay', 'quranPagesCompleted', 'lastReadSurah',
+                         'goodDeedsPoints', 'tasbihTotalCount', 'remindersEnabled',
+                         'prayerCityId', 'adhanNotificationsEnabled', 'selectedMuezzinId',
+                         'salawatEnabled', 'salawatIntervalMinutes', 'salawatVoiceEnabled',
+                         'salawatPhraseIndex',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Daily Prayer Logs
+      match /prayers/{dateKey} {
+        allow get: if isValidId(userId) && isValidId(dateKey) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(dateKey) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha', 'createdAt', 'updatedAt']) &&
+                         isValidDailyPrayerLog(incoming());
+
+        allow update: if isValidId(userId) && isValidId(dateKey) &&
+                         isOwner(userId) &&
+                         isValidDailyPrayerLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fajr', 'dhuhr', 'asr', 'maghrib', 'isha', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(dateKey) && isOwner(userId);
+      }
+
+      // Subcollection: Mood Check-Ins
+      match /moods/{moodId} {
+        allow get: if isValidId(userId) && isValidId(moodId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(moodId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['dateKey', 'moodType', 'createdAt']) &&
+                         incoming().keys().hasOnly(['dateKey', 'moodType', 'createdAt']) &&
+                         isValidMoodCheckIn(incoming());
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(moodId) && isOwner(userId);
+      }
+
+      // Subcollection: 7-Day Habit Plans
+      match /habitPlans/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) && isValidId(planId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['habitName', 'completedDays', 'streakDays', 'rescueCount', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['habitName', 'completedDays', 'streakDays', 'rescueCount', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidHabitPlan(incoming());
+
+        allow update: if isValidId(userId) && isValidId(planId) &&
+                         isOwner(userId) &&
+                         isValidHabitPlan(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'habitName', 'completedDays', 'streakDays', 'rescueCount', 'active', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+      }
+    }
+
+    // --- 2. ANONYMOUS SUPPORT ROOMS (SEGREGATED BY ROOM) ---
+    match /supportMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && existing().room in ['YOUTH', 'GIRL'];
+      allow list: if isSignedIn() && existing().room in ['YOUTH', 'GIRL'];
+
+      allow create: if isSignedIn() && isValidId(messageId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().reportCount == 0 &&
+                       incoming().reportedByUids.size() == 0 &&
+                       incoming().keys().hasAll(['authorUid', 'room', 'content', 'reportCount', 'reportedByUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'room', 'content', 'reportCount', 'reportedByUids', 'createdAt', 'updatedAt']) &&
+                       isValidSupportMessage(incoming());
+
+      allow update: if isSignedIn() && isValidId(messageId) &&
+                       isValidSupportMessage(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().room == existing().room &&
+                       incoming().content == existing().content &&
+                       incoming().createdAt == existing().createdAt &&
+                       // Action: Report message (once per user)
+                       (
+                         !(request.auth.uid in existing().reportedByUids) &&
+                         request.auth.uid in incoming().reportedByUids &&
+                         incoming().reportedByUids.size() == existing().reportedByUids.size() + 1 &&
+                         incoming().reportCount == existing().reportCount + 1 &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'reportedByUids', 'updatedAt'])
+                       );
+
+      allow delete: if isSignedIn() && isValidId(messageId) && existing().authorUid == request.auth.uid;
+    }
+
+    // --- 3. COMMUNITY DUA WALL ---
+    match /duaRequests/{duaId} {
+      allow get: if isSignedIn() && isValidId(duaId) && existing().visibility == 'COMMUNITY';
+      allow list: if isSignedIn() && existing().visibility == 'COMMUNITY';
+
+      allow create: if isSignedIn() && isValidId(duaId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().ameenCount == 0 &&
+                       incoming().ameenByUids.size() == 0 &&
+                       incoming().reportCount == 0 &&
+                       incoming().reportedByUids.size() == 0 &&
+                       incoming().keys().hasAll([
+                         'authorUid', 'visibility', 'content', 'ameenCount', 'ameenByUids',
+                         'reportCount', 'reportedByUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorUid', 'visibility', 'content', 'ameenCount', 'ameenByUids',
+                         'reportCount', 'reportedByUids', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidDuaRequest(incoming());
+
+      allow update: if isSignedIn() && isValidId(duaId) &&
+                       isValidDuaRequest(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().content == existing().content &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Tap Ameen (once per user)
+                         (
+                           !(request.auth.uid in existing().ameenByUids) &&
+                           request.auth.uid in incoming().ameenByUids &&
+                           incoming().ameenByUids.size() == existing().ameenByUids.size() + 1 &&
+                           incoming().ameenCount == existing().ameenCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['ameenCount', 'ameenByUids', 'updatedAt'])
+                         ) ||
+                         // Action: Report Dua (once per user)
+                         (
+                           !(request.auth.uid in existing().reportedByUids) &&
+                           request.auth.uid in incoming().reportedByUids &&
+                           incoming().reportedByUids.size() == existing().reportedByUids.size() + 1 &&
+                           incoming().reportCount == existing().reportCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'reportedByUids', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isSignedIn() && isValidId(duaId) && existing().authorUid == request.auth.uid;
+    }
+  }
+}

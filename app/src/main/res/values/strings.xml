@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">سكينة</string>
+    <string name="widget_sakina_label">سكينة • مواقيت الصلاة</string>
+    <string name="widget_sakina_description">ويدجت مواقيت الصلاة القادمة والأذكار بثيمات ليكود جلاس وأويل جلاس وثيمات زجاجية فاخرة</string>
+    <string name="widget_compact_label">سكينة • الصلاة القادمة (مضغوط)</string>
+    <string name="widget_compact_description">ويدجت زجاجي مضغوط يعرض الصلاة القادمة والمدينة بثيمات ليكود جلاس وأويل جلاس</string>
+    <string name="widget_ayah_label">سكينة • آية اليوم</string>
+    <string name="widget_ayah_description">ويدجت زجاجي يعرض آيات قرآنية مطمئنة للقلب مع إمكانية التبديل بلمسة واحدة</string>
+</resources>

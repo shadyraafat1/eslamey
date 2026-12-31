@@ -1,0 +1,6 @@
+{
+  "name": "سكينة",
+  "description": "رفيق روحاني إسلامي متكامل باللغة العربية مع تخصيص الشخصيات، متابعة الصلاة والمزاج، خطة 7 أيام، القرآن الكريم مع مشغل صوتي، الأذكار، وغرفة الفضفضة وحائط الدعوات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

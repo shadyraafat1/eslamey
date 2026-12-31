@@ -1,0 +1,153 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User spiritual companion preferences, persona, Quran plan progress, and Kids good deeds points.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated user UID." },
+        "persona": { "type": "string", "enum": ["YOUTH", "GIRL", "KIDS"], "description": "Selected persona mode." },
+        "darkMode": { "type": "boolean", "description": "Whether dark mode is enabled." },
+        "onboardingCompleted": { "type": "boolean", "description": "Whether initial persona selection completed." },
+        "quranMinutesPerDay": { "type": "integer", "description": "Daily minutes dedicated to Quran reading." },
+        "quranPagesCompleted": { "type": "integer", "description": "Pages completed out of 604." },
+        "lastReadSurah": { "type": "integer", "description": "Last opened Surah number (1-114)." },
+        "goodDeedsPoints": { "type": "integer", "description": "Points growing the Kids Mode Tree of Good Deeds." },
+        "tasbihTotalCount": { "type": "integer", "description": "Lifetime electronic tasbih count." },
+        "remindersEnabled": { "type": "boolean", "description": "In-app gentle Istighfar and Salawat reminders toggle." },
+        "prayerCityId": { "type": "string", "description": "Selected city preset ID for AlAdhan prayer times." },
+        "adhanNotificationsEnabled": { "type": "boolean", "description": "Whether device Adhan notifications and audio alarms are enabled." },
+        "selectedMuezzinId": { "type": "string", "description": "Selected Muezzin voice ID for Adhan playback." },
+        "salawatEnabled": { "type": "boolean", "description": "Whether periodic device Salawat notifications are enabled." },
+        "salawatIntervalMinutes": { "type": "integer", "description": "Interval in minutes (5-240) between Salawat reminders." },
+        "salawatVoiceEnabled": { "type": "boolean", "description": "Whether spoken Arabic voice plays on Salawat reminder." },
+        "salawatPhraseIndex": { "type": "integer", "description": "Index of selected spoken Salawat phrase (0-5)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "persona",
+        "darkMode",
+        "onboardingCompleted",
+        "quranMinutesPerDay",
+        "quranPagesCompleted",
+        "lastReadSurah",
+        "goodDeedsPoints",
+        "tasbihTotalCount",
+        "remindersEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyPrayerLog": {
+      "title": "DailyPrayerLog",
+      "description": "Daily status of the five obligatory prayers using compassionate tracking.",
+      "type": "object",
+      "properties": {
+        "fajr": { "type": "string", "enum": ["NONE", "ON_TIME", "LATE", "MISSED_MAKEUP"] },
+        "dhuhr": { "type": "string", "enum": ["NONE", "ON_TIME", "LATE", "MISSED_MAKEUP"] },
+        "asr": { "type": "string", "enum": ["NONE", "ON_TIME", "LATE", "MISSED_MAKEUP"] },
+        "maghrib": { "type": "string", "enum": ["NONE", "ON_TIME", "LATE", "MISSED_MAKEUP"] },
+        "isha": { "type": "string", "enum": ["NONE", "ON_TIME", "LATE", "MISSED_MAKEUP"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fajr", "dhuhr", "asr", "maghrib", "isha", "createdAt", "updatedAt"]
+    },
+    "MoodCheckIn": {
+      "title": "MoodCheckIn",
+      "description": "Daily emotional check-in record for spiritual comfort.",
+      "type": "object",
+      "properties": {
+        "dateKey": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "moodType": { "type": "string", "enum": ["HAPPY", "SAD", "ANXIOUS", "UPSET", "APATHY", "REPENTANCE"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateKey", "moodType", "createdAt"]
+    },
+    "HabitPlan": {
+      "title": "HabitPlan",
+      "description": "7-day structured plan for overcoming a bad habit with streak tracking.",
+      "type": "object",
+      "properties": {
+        "habitName": { "type": "string", "description": "Habit the user is working to overcome." },
+        "completedDays": { "type": "array", "description": "Completed day indices (1-7)." },
+        "streakDays": { "type": "integer", "description": "Days sustained on the plan." },
+        "rescueCount": { "type": "integer", "description": "Number of emergency moment-of-weakness rescues completed." },
+        "active": { "type": "boolean", "description": "Whether this plan is currently active." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["habitName", "completedDays", "streakDays", "rescueCount", "active", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Anonymous emotional support message segregated by Youth or Girl room.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "description": "Owner UID for moderation/delete only, never displayed." },
+        "room": { "type": "string", "enum": ["YOUTH", "GIRL"] },
+        "content": { "type": "string", "description": "Filtered message text." },
+        "reportCount": { "type": "integer", "description": "Number of user reports." },
+        "reportedByUids": { "type": "array", "description": "UIDs that reported this message." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "room", "content", "reportCount", "reportedByUids", "createdAt", "updatedAt"]
+    },
+    "DuaRequest": {
+      "title": "DuaRequest",
+      "description": "Anonymous Dua request on the prayer wall with live Ameen counter.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "description": "Owner UID for delete only, never displayed." },
+        "visibility": { "type": "string", "enum": ["COMMUNITY"] },
+        "content": { "type": "string", "description": "Filtered Dua text." },
+        "ameenCount": { "type": "integer", "description": "Total users who clicked Ameen." },
+        "ameenByUids": { "type": "array", "description": "UIDs who prayed for this Dua." },
+        "reportCount": { "type": "integer", "description": "Number of user reports." },
+        "reportedByUids": { "type": "array", "description": "UIDs that reported this Dua." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "visibility",
+        "content",
+        "ameenCount",
+        "ameenByUids",
+        "reportCount",
+        "reportedByUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User spiritual profile and app preferences."
+    },
+    "/users/{userId}/prayers/{dateKey}": {
+      "schema": { "$ref": "#/entities/DailyPrayerLog" },
+      "description": "Daily compassionate prayer tracking log keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/moods/{moodId}": {
+      "schema": { "$ref": "#/entities/MoodCheckIn" },
+      "description": "User daily emotional check-in entries."
+    },
+    "/users/{userId}/habitPlans/{planId}": {
+      "schema": { "$ref": "#/entities/HabitPlan" },
+      "description": "User 7-day habit quitting plans and streaks."
+    },
+    "/supportMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Segregated anonymous emotional support rooms (YOUTH and GIRL)."
+    },
+    "/duaRequests/{duaId}": {
+      "schema": { "$ref": "#/entities/DuaRequest" },
+      "description": "Anonymous community Dua wall with Ameen counter."
+    }
+  }
+}

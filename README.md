@@ -1,22 +1,78 @@
 <div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+
+<img src="app/src/main/res/drawable/img_sakina_hero_1797809005022.jpg" width="820" alt="تطبيق سكينة — رفيقك الروحاني الذكي" style="border-radius: 18px;" />
+
+# 🕌 سكينة — Sakina
+
+### رفيقك الروحاني اليومي • تطبيق إسلامي متكامل ومجاني بالكامل (صدقة جارية)
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android" />
+  <img src="https://img.shields.io/badge/Kotlin-2.x-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Firebase-Auth_%26_Firestore-FFCA28?style=for-the-badge&logo=firebase&logoColor=black" alt="Firebase" />
+  <img src="https://img.shields.io/badge/Offline_First-100%25-0E6B50?style=for-the-badge" alt="Offline First" />
+</p>
+
+> ﴿أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ﴾ — سورة الرعد (٢٨)
+
 </div>
 
-# Run and deploy your AI Studio app
+---
 
-This contains everything you need to run your app locally.
+## ✨ عن التطبيق
 
-View your app in AI Studio: https://ai.studio/apps/71f5dd3d-2bda-4ab7-855d-aa8f8d6d1e7a
+**«سكينة»** هو تطبيق إسلامي عصري مصمّم بروح هادئة وتجربة مستخدم راقية، يجمع بين **الدقة الشرعية**، **العمل الكامل بدون إنترنت**، و**الأصوات البشرية الحقيقية** للقرآن والأذكار والأذان والصلاة على النبي ﷺ — بدون إعلانات وبشكل مجاني تماماً كصدقة جارية.
 
-## Run Locally
+---
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+## 🌟 أبرز المميزات
 
+| القسم | التفاصيل |
+| :--- | :--- |
+| **📖 القرآن الكريم والتلاوات** | المصحف كاملاً بالرسم العثماني (114 سورة • 6,236 آية) مع التفسير الميسّر، حفظ علامة القراءة، مخطط ختمة يومي، الوضع الليلي الهادئ، وتحميل السور للاستماع أوفلاين. |
+| **🎙️ نخبة القراء والتحكم بالخلفية** | **7 قراء**: مشاري العفاسي، **إسلام صبحي (114 سورة كاملة)**، **عبد الرحمن مسعد**، المنشاوي، عبدالباسط، ماهر المعيقلي، وياسر الدوسري — مع مشغل خلفية احترافي (`MediaStyle` + `MediaSession`) يعمل على شاشة القفل وسماعات البلوتوث مع مؤقت نوم وإيقاف تلقائي عند فصل السماعة. |
+| **📿 الأذكار بأصوات بشرية حقيقية** | مكتبة أذكار موثّقة بالمصدر والدرجة (الصباح، المساء، بعد الصلاة، النوم، الاستيقاظ، الكرب والشفاء، الاستغفار، الأدعية القرآنية) مع الاستماع لكل ذكر أو للباب كاملاً بصوت بشري حقيقي وإمكانية الحفظ أوفلاين + السبحة الإلكترونية + أسماء الله الحسنى مع الشواهد القرآنية بالتشكيل الكامل. |
+| **🕌 مواقيت الصلاة والأذان (أوفلاين)** | محرك حساب فلكي مدمج يعمل بدون إنترنت يدعم **14 هيئة حساب** ومذهبي العصر (**الجمهور / الحنفي**) وتحديد الموقع بالـ GPS، مع أذان وتنبيهات دقيقة تعمل والتطبيق مغلق (وإعادة الجدولة التلقائية بعد إعادة التشغيل)، بالإضافة إلى تذكير «صلِّ على محمد ﷺ» بـ 7 أصوات بشرية حقيقية. |
+| **🧭 بوصلة القبلة الدقيقة** | تحديد اتجاه الكعبة المشرفة بحساسات الهاتف مع **تصحيح الانحراف المغناطيسي إلى الشمال الحقيقي (`GeomagneticField`)** وتنبيه تلقائي لمعايرة البوصلة عند وجود تشويش. |
+| **🌙 رمضانيات والعيد** | عدّاد حي لرمضان والعيد وفق تقويم أم القرى مع إمكانية تعديل رؤية الهلال، متابع ختمة الـ 30 جزءاً، تنبيهات السحور وقبل الإفطار، وأدعية رمضان بأصوات بشرية حقيقية. |
+| **🤍 المجتمع الآمن وخطة الثبات** | غرفة فضفضة موحّدة بهوية مجهولة تماماً + حائط الدعوات بظهر الغيب مع فلترة وإبلاغ وحماية على مستوى قاعدة البيانات، وخطة الـ 7 أيام لترك العادات السيئة + شاشة إنقاذ لحظة الضعف (30 ثانية). |
+| **🌱 وضع الأطفال والقفل الأبوي** | ثيم مبهج مخصص للأطفال مع شجرة الحسنات التفاعلية وقصص الأنبياء المبسطة، وحماية كاملة بقفل أبوي (PIN أو معادلة حسابية) ومنع الوصول لغرف المجتمع. |
+| **🪟 ويدجت الشاشة الرئيسية** | 4 ويدجتات زجاجية عصرية (مواقيت الصلاة، الويدجت المضغوط، آية اليوم، وعدّاد رمضان) بثيمات **Liquid Glass** و**Oil Glass** والزمردي الذهبي. |
+| **🔒 الخصوصية والوضع الأوفلاين** | يمكن استخدام التطبيق بالكامل **بدون تسجيل دخول (وضع أوفلاين)**؛ والموقع الجغرافي يُحفظ محلياً على جهازك فقط، مع سياسة خصوصية واضحة وخيار حذف الحساب والبيانات نهائياً. |
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+---
+
+## 🛠️ التقنيات المستخدمة
+
+- **اللغة والواجهة:** Kotlin + Jetpack Compose + Material Design 3
+- **المعمارية:** MVVM + StateFlow + Coroutines + Offline-First Caching
+- **الصوتيات والخلفية:** `MediaPlayer` + `MediaSession` + `Notification.MediaStyle` + `ForegroundService` + `AlarmManager`
+- **الموقع والفلك:** حساب فلكي محلي (`OfflinePrayerCalculator`) + `GeomagneticField` + `SensorManager`
+- **الخدمات السحابية (اختيارية للمزامنة والمجتمع):** Firebase Authentication (Google Sign-In) + Cloud Firestore مع قواعد أمان مشدّدة (`firestore.rules`)
+- **الاختبارات:** JUnit 4 (`SakinaCoreUnitTest`) للتحقق من المواقيت الفلكية والقبلة وفهرس القرآن وفلتر المحتوى وسلامة الأذكار والقراء
+
+---
+
+## 🚀 التشغيل والبناء محلياً
+
+### المتطلبات
+- **Android Studio** (إصدار حديث يدعم JDK 21 و Android SDK 34+)
+- ملف `app/google-services.json` من مشروعك على Firebase (مطلوب فقط لتفعيل تسجيل الدخول بحساب Google والمزامنة السحابية؛ التطبيق يعمل أوفلاين بدونه).
+
+### خطوات التشغيل
+1. انسخ المستودع:
+   ```bash
+   git clone https://github.com/shadyraafat1/eslamey.git
+   ```
+2. افتح المجلد في **Android Studio** وانتظر مزامنة Gradle.
+3. أضف ملف `google-services.json` الخاص بك داخل مجلد `app/` وفعّل **Google Sign-In** في Firebase Console مع إضافة بصمة `SHA-1` لمفتاح التوقيع.
+4. اضغط **Run** لتشغيل التطبيق على الهاتف أو المحاكي.
+
+---
+
+<div align="center">
+
+**اللهم تقبّل هذا العمل خالصاً لوجهك الكريم، واجعله صدقةً جاريةً ونافعاً لكل مسلم 🤍**
+
+</div>

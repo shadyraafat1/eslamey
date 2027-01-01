@@ -7,7 +7,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,12 +45,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.content.RamadanHub
 import com.example.data.content.RamadanPrefsStore
 import com.example.ui.theme.AmiriFontFamily
@@ -114,85 +118,97 @@ fun RamadanZinaGarlandBanner(
                     )
                 )
         ) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val w = size.width
-                val h = size.height
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
 
-                // Twinkling stars
-                val starCoords = listOf(
-                    0.08f to 0.30f, 0.22f to 0.58f, 0.36f to 0.28f,
-                    0.50f to 0.46f, 0.65f to 0.26f, 0.78f to 0.56f, 0.92f to 0.28f
-                )
-                starCoords.forEachIndexed { idx, (fx, fy) ->
-                    val alpha = if (idx % 2 == 0) twinkle else (1.35f - twinkle).coerceIn(0.25f, 1f)
-                    drawStarSparkle(
-                        center = Offset(w * fx, h * fy),
-                        radius = if (idx % 3 == 0) 5.dp.toPx() else 3.2.dp.toPx(),
-                        color = Color(0xFFFFEBA8).copy(alpha = alpha)
-                    )
-                }
+                        // Pre-build twinkling star Paths once per layout size (zero per-frame allocations)
+                        val starCoords = listOf(
+                            0.08f to 0.30f, 0.22f to 0.58f, 0.36f to 0.28f,
+                            0.50f to 0.46f, 0.65f to 0.26f, 0.78f to 0.56f, 0.92f to 0.28f
+                        )
+                        val starPaths = starCoords.mapIndexed { idx, (fx, fy) ->
+                            buildStarSparklePath(
+                                center = Offset(w * fx, h * fy),
+                                radius = if (idx % 3 == 0) 5.dp.toPx() else 3.2.dp.toPx()
+                            )
+                        }
 
-                // Draped garland string curve (Zina)
-                val sagY = h * 0.34f
-                val stringPath = Path().apply {
-                    moveTo(0f, h * 0.08f)
-                    quadraticTo(w * 0.25f, sagY, w * 0.5f, h * 0.14f)
-                    quadraticTo(w * 0.75f, sagY, w, h * 0.08f)
-                }
-                drawPath(
-                    path = stringPath,
-                    color = stringColor,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.6.dp.toPx())
-                )
+                        // Pre-build draped garland string curve
+                        val sagY = h * 0.34f
+                        val stringPath = Path().apply {
+                            moveTo(0f, h * 0.08f)
+                            quadraticTo(w * 0.25f, sagY, w * 0.5f, h * 0.14f)
+                            quadraticTo(w * 0.75f, sagY, w, h * 0.08f)
+                        }
+                        val stringStroke = Stroke(width = 1.6.dp.toPx())
 
-                // Festive triangular pennants (مثلثات الزينة)
-                val flagCount = 14
-                val flagColors = listOf(gold, emerald, rubyAccent, goldDeep)
-                for (i in 0 until flagCount) {
-                    val t1 = i.toFloat() / flagCount
-                    val t2 = (i + 1).toFloat() / flagCount
-                    val x1 = w * t1
-                    val x2 = w * t2
-                    val y1 = garlandY(t1, h)
-                    val y2 = garlandY(t2, h)
-                    val midX = (x1 + x2) / 2f
-                    val tipY = ((y1 + y2) / 2f) + 17.dp.toPx()
-                    val tri = Path().apply {
-                        moveTo(x1 + 2.dp.toPx(), y1)
-                        lineTo(x2 - 2.dp.toPx(), y2)
-                        lineTo(midX, tipY)
-                        close()
+                        // Pre-build festive triangular pennants
+                        val flagCount = 14
+                        val flagColors = listOf(gold, emerald, rubyAccent, goldDeep)
+                        val flagPaths = (0 until flagCount).map { i ->
+                            val t1 = i.toFloat() / flagCount
+                            val t2 = (i + 1).toFloat() / flagCount
+                            val x1 = w * t1
+                            val x2 = w * t2
+                            val y1 = garlandY(t1, h)
+                            val y2 = garlandY(t2, h)
+                            val midX = (x1 + x2) / 2f
+                            val tipY = ((y1 + y2) / 2f) + 17.dp.toPx()
+                            Path().apply {
+                                moveTo(x1 + 2.dp.toPx(), y1)
+                                lineTo(x2 - 2.dp.toPx(), y2)
+                                lineTo(midX, tipY)
+                                close()
+                            } to flagColors[i % flagColors.size].copy(alpha = 0.88f)
+                        }
+
+                        val lanternSpecs = listOf(0.14f, 0.33f, 0.67f, 0.86f).mapIndexed { idx, fx ->
+                            val anchorX = w * fx
+                            val anchorY = garlandY(fx, h)
+                            val cordLen = if (idx == 1 || idx == 2) 15.dp.toPx() else 24.dp.toPx()
+                            Offset(anchorX, anchorY) to Offset(anchorX, anchorY + cordLen)
+                        }
+                        val moonCenter = Offset(w * 0.50f, h * 0.44f)
+                        val moonRadius = 24.dp.toPx()
+
+                        onDrawBehind {
+                            starPaths.forEachIndexed { idx, path ->
+                                val alpha = if (idx % 2 == 0) twinkle else (1.35f - twinkle).coerceIn(0.25f, 1f)
+                                drawPath(path, color = Color(0xFFFFEBA8).copy(alpha = alpha))
+                            }
+
+                            drawPath(path = stringPath, color = stringColor, style = stringStroke)
+
+                            flagPaths.forEach { (triPath, color) ->
+                                drawPath(triPath, color = color)
+                            }
+
+                            lanternSpecs.forEach { (anchor, lanternTop) ->
+                                drawLine(
+                                    color = gold.copy(alpha = 0.8f),
+                                    start = anchor,
+                                    end = lanternTop,
+                                    strokeWidth = 1.2.dp.toPx()
+                                )
+                                drawMiniLantern(
+                                    topCenter = lanternTop,
+                                    glowAlpha = glowAlpha,
+                                    gold = gold
+                                )
+                            }
+
+                            drawCircle(
+                                color = gold.copy(alpha = 0.14f * glowAlpha),
+                                radius = moonRadius,
+                                center = moonCenter
+                            )
+                        }
                     }
-                    drawPath(tri, color = flagColors[i % flagColors.size].copy(alpha = 0.88f))
-                }
-
-                // Hanging glowing lanterns (فوانيس رمضان) on left, center-left, center-right, right
-                listOf(0.14f, 0.33f, 0.67f, 0.86f).forEachIndexed { idx, fx ->
-                    val anchorX = w * fx
-                    val anchorY = garlandY(fx, h)
-                    val cordLen = if (idx == 1 || idx == 2) 15.dp.toPx() else 24.dp.toPx()
-                    val lanternTopY = anchorY + cordLen
-                    drawLine(
-                        color = gold.copy(alpha = 0.8f),
-                        start = Offset(anchorX, anchorY),
-                        end = Offset(anchorX, lanternTopY),
-                        strokeWidth = 1.2.dp.toPx()
-                    )
-                    drawMiniLantern(
-                        topCenter = Offset(anchorX, lanternTopY),
-                        glowAlpha = glowAlpha,
-                        gold = gold
-                    )
-                }
-
-                // Crescent Moon (Hilal) glowing gently near the center
-                val moonCenter = Offset(w * 0.50f, h * 0.44f)
-                drawCircle(
-                    color = gold.copy(alpha = 0.14f * glowAlpha),
-                    radius = 24.dp.toPx(),
-                    center = moonCenter
-                )
-            }
+            )
 
             Row(
                 modifier = Modifier
@@ -279,7 +295,7 @@ private fun DrawScope.drawMiniLantern(topCenter: Offset, glowAlpha: Float, gold:
     )
 }
 
-private fun DrawScope.drawStarSparkle(center: Offset, radius: Float, color: Color) {
+private fun buildStarSparklePath(center: Offset, radius: Float): Path {
     val path = Path()
     val points = 4
     for (i in 0 until points * 2) {
@@ -290,7 +306,7 @@ private fun DrawScope.drawStarSparkle(center: Offset, radius: Float, color: Colo
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
-    drawPath(path, color = color)
+    return path
 }
 
 /**
@@ -304,15 +320,19 @@ fun RamadanAndEidCountdownRow(
     hijriOffsetOverride: Int? = null
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val effectiveOffset = hijriOffsetOverride ?: remember { RamadanPrefsStore.loadHijriOffset(context) }
     var snapshot by remember(effectiveOffset) {
         mutableStateOf(RamadanHub.computeSnapshot(offsetDays = effectiveOffset))
     }
 
-    LaunchedEffect(effectiveOffset) {
-        while (true) {
-            delay(1000L)
+    LaunchedEffect(lifecycleOwner, effectiveOffset) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             snapshot = RamadanHub.computeSnapshot(offsetDays = effectiveOffset)
+            while (true) {
+                delay(1000L)
+                snapshot = RamadanHub.computeSnapshot(offsetDays = effectiveOffset)
+            }
         }
     }
 

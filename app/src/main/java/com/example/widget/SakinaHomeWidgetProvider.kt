@@ -19,6 +19,7 @@ class SakinaHomeWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        SakinaWidgetStore.refreshNextPrayerFromSavedTimings(context.applicationContext)
         appWidgetIds.forEach { widgetId ->
             updateSingleWidget(context, appWidgetManager, widgetId)
         }

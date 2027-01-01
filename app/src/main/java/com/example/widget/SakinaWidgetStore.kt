@@ -59,7 +59,7 @@ object SakinaWidgetStore {
         "﴿ فَاذْكُرُونِي أَذْكُرْكُمْ وَاشْكُرُوا لِي وَلَا تَكْفُرُونِ ﴾" to "سورة البقرة • آية 152",
         "﴿ لَا تَقْنَطُوا مِن رَّحْمَةِ اللَّهِ ۚ إِنَّ اللَّهَ يَغْفِرُ الذُّنُوبَ جَمِيعًا ﴾" to "سورة الزمر • آية 53",
         "﴿ وَاسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ ﴾" to "سورة البقرة • آية 45",
-        "﴿ رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً ﴾" to "سورة البقرة • آية 201"
+        "﴿ رَبَّنَا آتِنَا فِي الدُّنْيَا حَسَنَةً وَفِي الْآخِرَةِ حَسَنَةً وَقِنَا عَذَابَ النَّارِ ﴾" to "سورة البقرة • آية 201"
     )
 
     private val _snapshot = MutableStateFlow(SakinaWidgetSnapshot())
@@ -159,6 +159,7 @@ object SakinaWidgetStore {
     fun refreshNextPrayerFromSavedTimings(context: Context) {
         val boot = com.example.notifications.SmartRemindersStore.loadBootSnapshot(context)
         val timings = boot.timings
+        val tz = java.util.TimeZone.getTimeZone(boot.timeZoneId)
         val now = System.currentTimeMillis()
         val entries = listOf(
             "الفجر" to timings.fajr,
@@ -173,7 +174,7 @@ object SakinaWidgetStore {
         var bestDiff = Long.MAX_VALUE
 
         for ((name, raw) in entries) {
-            val trigger = com.example.notifications.SakinaAlarmScheduler.parseNextTriggerMillis(raw, now) ?: continue
+            val trigger = com.example.notifications.SakinaAlarmScheduler.parseNextTriggerMillis(raw, now, tz) ?: continue
             val diff = trigger - now
             if (diff in 1L until bestDiff) {
                 bestDiff = diff
@@ -195,5 +196,11 @@ object SakinaWidgetStore {
             .apply()
         load(context)
         SakinaHomeWidgetProvider.updateAllWidgets(context)
+    }
+
+    fun clearAll(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        _snapshot.value = SakinaWidgetSnapshot()
     }
 }

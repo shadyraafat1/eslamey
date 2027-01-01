@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
@@ -122,6 +123,7 @@ fun QuranScreen(
     val cachedTextSurahs by quranViewModel.cachedTextSurahs.collectAsStateWithLifecycle()
     val bookmark by quranViewModel.bookmark.collectAsStateWithLifecycle()
     var showOfflineOnly by remember { mutableStateOf(false) }
+    var showReciterAvailableOnly by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         quranViewModel.syncOfflineIndex(context)
@@ -193,9 +195,10 @@ fun QuranScreen(
             }
         )
 
-        if (selectedSurahState != null) {
+        val openSurahState = selectedSurahState
+        if (openSurahState != null) {
             SurahReaderView(
-                state = selectedSurahState!!,
+                state = openSurahState,
                 tafsirByAyah = tafsirByAyah,
                 isLoadingTafsir = isLoadingTafsir,
                 tafsirError = tafsirError,
@@ -211,7 +214,7 @@ fun QuranScreen(
                     quranViewModel.saveBookmark(context, surah.number, surah.name, ayahNum, page)
                 },
                 onDownloadSurah = { surahNum -> quranViewModel.downloadSurahOffline(context, surahNum) },
-                onRetry = { quranViewModel.openSurah(profile.lastReadSurah.toInt(), context) },
+                onRetry = { quranViewModel.openSurah(quranViewModel.lastOpenedSurahNumber.value, context) },
                 onMarkPagesRead = { onLogDailyWird(projection.pagesPerDay) }
             )
         } else {
@@ -308,16 +311,37 @@ fun QuranScreen(
                         ) {
                             item {
                                 FilterChip(
-                                    selected = !showOfflineOnly,
-                                    onClick = { showOfflineOnly = false },
+                                    selected = !showOfflineOnly && !showReciterAvailableOnly,
+                                    onClick = {
+                                        showOfflineOnly = false
+                                        showReciterAvailableOnly = false
+                                    },
                                     label = { Text("كل السور (114)") },
                                     modifier = Modifier.height(48.dp)
                                 )
                             }
+                            audioState.selectedReciter.availableSurahs?.let { availSet ->
+                                item {
+                                    FilterChip(
+                                        selected = showReciterAvailableOnly,
+                                        onClick = {
+                                            showReciterAvailableOnly = !showReciterAvailableOnly
+                                            if (showReciterAvailableOnly) showOfflineOnly = false
+                                        },
+                                        label = { Text("المتاحة بصوت القارئ (${availSet.size})") },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("quran_reciter_available_chip")
+                                    )
+                                }
+                            }
                             item {
                                 FilterChip(
                                     selected = showOfflineOnly,
-                                    onClick = { showOfflineOnly = true },
+                                    onClick = {
+                                        showOfflineOnly = !showOfflineOnly
+                                        if (showOfflineOnly) showReciterAvailableOnly = false
+                                    },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.OfflinePin,
@@ -385,7 +409,8 @@ fun QuranScreen(
                                 surah.number.toString() == searchQuery.trim()
                             val key = OfflineAudioCache.surahKey(audioState.selectedReciter.id, surah.number)
                             val matchesOffline = !showOfflineOnly || downloadedKeys.contains(key)
-                            matchesSearch && matchesOffline
+                            val matchesReciter = !showReciterAvailableOnly || audioState.selectedReciter.hasSurah(surah.number)
+                            matchesSearch && matchesOffline && matchesReciter
                         }
 
                         if (filtered.isEmpty() && showOfflineOnly) {
@@ -407,28 +432,40 @@ fun QuranScreen(
 
                         items(filtered, key = { it.number }) { surah ->
                             val key = OfflineAudioCache.surahKey(audioState.selectedReciter.id, surah.number)
+                            val isAudioAvailable = audioState.selectedReciter.hasSurah(surah.number)
                             SurahListRow(
                                 surah = surah,
                                 isPlayingThis = audioState.currentSurahNumber == surah.number && audioState.isPlaying,
                                 isDownloaded = downloadedKeys.contains(key),
                                 isDownloading = downloadingKeys.contains(key),
                                 downloadPct = downloadProgress[key] ?: 0,
+                                isAudioAvailable = isAudioAvailable,
                                 onOpenText = {
                                     onSurahOpened(surah.number)
                                     quranViewModel.openSurah(surah.number, context)
                                 },
                                 onPlayAudio = {
-                                    onSurahOpened(surah.number)
-                                    quranViewModel.playSurah(context, surah.number, surah.name)
-                                },
-                                onDownloadOffline = {
-                                    quranViewModel.downloadSurahOffline(context, surah.number) { ok ->
+                                    if (isAudioAvailable) {
+                                        onSurahOpened(surah.number)
+                                        quranViewModel.playSurah(context, surah.number, surah.name)
+                                    } else {
                                         Toast.makeText(
                                             context,
-                                            if (ok) "تم حفظ ${surah.name} أوفلاين بنجاح"
-                                            else "تعذر تحميل ${surah.name} حالياً",
+                                            "هذه السورة غير مسجلة بصوت ${audioState.selectedReciter.nameAr}؛ اضغط «المتاحة بصوت القارئ» لعرض سوره.",
                                             Toast.LENGTH_SHORT
                                         ).show()
+                                    }
+                                },
+                                onDownloadOffline = {
+                                    if (isAudioAvailable) {
+                                        quranViewModel.downloadSurahOffline(context, surah.number) { ok ->
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "تم حفظ ${surah.name} أوفلاين بنجاح"
+                                                else "تعذر تحميل ${surah.name} حالياً",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 },
                                 onDeleteOffline = {
@@ -490,7 +527,7 @@ private fun KhatmPlannerCard(
             )
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(dailyMinutePresets) { mins ->
+                items(dailyMinutePresets, key = { it }) { mins ->
                     val pages = (mins / 5).coerceAtLeast(1)
                     FilterChip(
                         selected = profile.quranMinutesPerDay.toInt() == mins,
@@ -633,7 +670,10 @@ private fun QuranAudioPlayerCard(
                             text = buildString {
                                 append(audioState.selectedReciter.nameAr)
                                 if (audioState.isPlayingOffline) append(" • أوفلاين")
-                                else if (audioState.isPlaying) append(" • يعمل والشاشة مقفولة")
+                                else if (audioState.isPlaying) append(" • يعمل بالخلفية وشاشة القفل")
+                                else if (audioState.selectedReciter.availableSurahs != null) {
+                                    append(" • ${audioState.selectedReciter.availableSurahs.size} سورة متاحة")
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (audioState.isPlaying) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -815,7 +855,7 @@ private fun QuranAudioPlayerCard(
                     -1 to "نهاية السورة"
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(presets) { (mins, label) ->
+                    items(presets, key = { it.first }) { (mins, label) ->
                         val isSelected = when {
                             mins == 0 -> !sleepActive
                             mins < 0 -> audioState.stopAfterCurrentSurah
@@ -902,6 +942,7 @@ private fun SurahListRow(
     isDownloaded: Boolean,
     isDownloading: Boolean,
     downloadPct: Int,
+    isAudioAvailable: Boolean = true,
     onOpenText: () -> Unit,
     onPlayAudio: () -> Unit,
     onDownloadOffline: () -> Unit,
@@ -953,6 +994,7 @@ private fun SurahListRow(
                     text = when {
                         isDownloading -> if (downloadPct > 0) "جاري التحميل... $downloadPct%" else "جاري التحميل..."
                         isDownloaded -> "$revelationAr • ${surah.numberOfAyahs} آية • محفوظة أوفلاين"
+                        !isAudioAvailable -> "$revelationAr • ${surah.numberOfAyahs} آية • قراءة فقط لهذا القارئ"
                         else -> "$revelationAr • ${surah.numberOfAyahs} آية"
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -975,7 +1017,7 @@ private fun SurahListRow(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-            } else {
+            } else if (isAudioAvailable) {
                 IconButton(
                     onClick = onDownloadOffline,
                     enabled = !isDownloading,
@@ -995,15 +1037,17 @@ private fun SurahListRow(
                     }
                 }
             }
-            IconButton(
-                onClick = onPlayAudio,
-                modifier = Modifier.testTag("play_surah_${surah.number}")
-            ) {
-                Icon(
-                    imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = "استماع لـ ${surah.name}",
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            if (isAudioAvailable) {
+                IconButton(
+                    onClick = onPlayAudio,
+                    modifier = Modifier.testTag("play_surah_${surah.number}")
+                ) {
+                    Icon(
+                        imageVector = if (isPlayingThis) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = "استماع لـ ${surah.name}",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
             IconButton(onClick = onOpenText) {
                 Icon(
@@ -1036,9 +1080,16 @@ private fun SurahReaderView(
     onMarkPagesRead: () -> Unit
 ) {
     val context = LocalContext.current
+    val readerPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("sakina_quran_reader_prefs", Context.MODE_PRIVATE)
+    }
     var expandedTafsirAyah by remember { mutableStateOf<Int?>(null) }
-    var ayahFontSizeSp by remember { mutableFloatStateOf(24f) }
-    var calmNightMode by remember { mutableStateOf(false) }
+    var ayahFontSizeSp by remember {
+        mutableFloatStateOf(readerPrefs.getFloat("ayah_font_size", 24f).coerceIn(18f, 34f))
+    }
+    var calmNightMode by remember {
+        mutableStateOf(readerPrefs.getBoolean("calm_night_mode", false))
+    }
 
     val readerBgColor = if (calmNightMode) Color(0xFF151B18) else Color.Transparent
     val cardBgColor = if (calmNightMode) Color(0xFF1E2723) else MaterialTheme.colorScheme.surface
@@ -1063,7 +1114,8 @@ private fun SurahReaderView(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "العودة لقائمة السور"
+                    contentDescription = "العودة لقائمة السور",
+                    tint = ayahTextColor
                 )
             }
             Text(
@@ -1126,7 +1178,10 @@ private fun SurahReaderView(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { ayahFontSizeSp = (ayahFontSizeSp - 2f).coerceAtLeast(18f) },
+                        onClick = {
+                            ayahFontSizeSp = (ayahFontSizeSp - 2f).coerceAtLeast(18f)
+                            readerPrefs.edit().putFloat("ayah_font_size", ayahFontSizeSp).apply()
+                        },
                         modifier = Modifier.testTag("reader_font_decrease")
                     ) {
                         Icon(
@@ -1141,7 +1196,10 @@ private fun SurahReaderView(
                         color = ayahTextColor
                     )
                     IconButton(
-                        onClick = { ayahFontSizeSp = (ayahFontSizeSp + 2f).coerceAtMost(34f) },
+                        onClick = {
+                            ayahFontSizeSp = (ayahFontSizeSp + 2f).coerceAtMost(34f)
+                            readerPrefs.edit().putFloat("ayah_font_size", ayahFontSizeSp).apply()
+                        },
                         modifier = Modifier.testTag("reader_font_increase")
                     ) {
                         Icon(
@@ -1171,7 +1229,10 @@ private fun SurahReaderView(
                     }
                     FilterChip(
                         selected = calmNightMode,
-                        onClick = { calmNightMode = !calmNightMode },
+                        onClick = {
+                            calmNightMode = !calmNightMode
+                            readerPrefs.edit().putBoolean("calm_night_mode", calmNightMode).apply()
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (calmNightMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,

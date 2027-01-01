@@ -8,6 +8,7 @@ import com.example.data.audio.OfflineAudioCache
 import com.example.data.audio.OfflineQuranTextCache
 import com.example.data.audio.QuranBookmark
 import com.example.data.audio.QuranPlaybackService
+import com.example.data.content.OfflineQuranCatalog
 import com.example.data.model.ReciterOption
 import com.example.data.model.SurahDetail
 import com.example.data.model.SurahSummary
@@ -31,17 +32,20 @@ data class KhatmProjection(
 
 class QuranViewModel : ViewModel() {
 
-    // Directly mirrors the foreground QuranPlaybackService so playback continues
-    // smoothly with the screen off or app minimized.
     val audioState: StateFlow<AudioPlayerState> = QuranPlaybackService.state
 
-    private val _surahsState = MutableStateFlow<UiState<List<SurahSummary>>>(UiState.Loading)
+    // Seeded immediately from embedded 114-Surah catalog so Quran works 100% offline!
+    private val _surahsState = MutableStateFlow<UiState<List<SurahSummary>>>(
+        UiState.Success(OfflineQuranCatalog.allSurahs)
+    )
     val surahsState: StateFlow<UiState<List<SurahSummary>>> = _surahsState.asStateFlow()
 
     private val _selectedSurahState = MutableStateFlow<UiState<SurahDetail>?>(null)
     val selectedSurahState: StateFlow<UiState<SurahDetail>?> = _selectedSurahState.asStateFlow()
 
-    // Tafsir Al-Muyassar map keyed by ayah numberInSurah for the currently open Surah
+    private val _lastOpenedSurahNumber = MutableStateFlow(1)
+    val lastOpenedSurahNumber: StateFlow<Int> = _lastOpenedSurahNumber.asStateFlow()
+
     private val _tafsirByAyah = MutableStateFlow<Map<Int, String>>(emptyMap())
     val tafsirByAyah: StateFlow<Map<Int, String>> = _tafsirByAyah.asStateFlow()
 
@@ -67,7 +71,7 @@ class QuranViewModel : ViewModel() {
     val bookmark: StateFlow<QuranBookmark?> = OfflineAudioCache.bookmark
 
     init {
-        loadSurahs()
+        QuranPlaybackService.updateSurahNamesCatalog(OfflineQuranCatalog.surahNamesMap)
         refreshReciters()
     }
 
@@ -77,22 +81,21 @@ class QuranViewModel : ViewModel() {
     }
 
     fun loadSurahs() {
-        _surahsState.value = UiState.Loading
+        // Ensure offline catalog is always available; optionally refresh silently from API
+        if (_surahsState.value !is UiState.Success) {
+            _surahsState.value = UiState.Success(OfflineQuranCatalog.allSurahs)
+        }
         viewModelScope.launch {
             try {
                 val response = QuranNetworkClient.alQuranApi.getAllSurahs()
-                if (response.data.isNotEmpty()) {
+                if (response.data.size == 114) {
                     _surahsState.value = UiState.Success(response.data)
                     QuranPlaybackService.updateSurahNamesCatalog(
                         response.data.associate { it.number to it.name }
                     )
-                } else {
-                    _surahsState.value = UiState.Error("لم يتم العثور على قائمة السور حالياً.")
                 }
             } catch (_: Exception) {
-                _surahsState.value = UiState.Error(
-                    "لا يوجد اتصال بالإنترنت لجلب قائمة السور من AlQuran Cloud. تأكد من اتصالك وأعد المحاولة."
-                )
+                // Keep embedded offline 114-Surah catalog cleanly without erroring
             }
         }
     }
@@ -109,7 +112,12 @@ class QuranViewModel : ViewModel() {
         _searchQuery.value = query
     }
 
+    /**
+     * Cache-first Surah loader: opens instantly from local storage when cached (zero offline delay),
+     * strips AlQuran Cloud's duplicate Basmalah cleanly, and fetches from network only if not cached.
+     */
     fun openSurah(surahNumber: Int, context: Context? = null) {
+        _lastOpenedSurahNumber.value = surahNumber
         _selectedSurahState.value = UiState.Loading
         if (tafsirLoadedForSurah != surahNumber) {
             _tafsirByAyah.value = emptyMap()
@@ -117,29 +125,30 @@ class QuranViewModel : ViewModel() {
             tafsirLoadedForSurah = null
         }
         viewModelScope.launch {
+            // 1. Check local offline cache first for instant opening
+            val cached = context?.let { OfflineQuranTextCache.loadSurah(it.applicationContext, surahNumber) }
+            if (cached != null) {
+                _selectedSurahState.value = UiState.Success(
+                    OfflineQuranCatalog.normalizeSurahDetail(cached)
+                )
+                return@launch
+            }
+
+            // 2. Not cached yet -> fetch Uthmani text from AlQuran Cloud & cache locally
             try {
                 val response = QuranNetworkClient.alQuranApi.getSurahUthmani(surahNumber)
                 val detail = response.data
                 if (detail != null) {
-                    _selectedSurahState.value = UiState.Success(detail)
-                    context?.let { OfflineQuranTextCache.saveSurah(it.applicationContext, detail) }
+                    val normalized = OfflineQuranCatalog.normalizeSurahDetail(detail)
+                    _selectedSurahState.value = UiState.Success(normalized)
+                    context?.let { OfflineQuranTextCache.saveSurah(it.applicationContext, normalized) }
                 } else {
-                    val cached = context?.let { OfflineQuranTextCache.loadSurah(it.applicationContext, surahNumber) }
-                    if (cached != null) {
-                        _selectedSurahState.value = UiState.Success(cached)
-                    } else {
-                        _selectedSurahState.value = UiState.Error("تعذر تحميل آيات السورة.")
-                    }
+                    _selectedSurahState.value = UiState.Error("تعذر تحميل آيات السورة.")
                 }
             } catch (_: Exception) {
-                val cached = context?.let { OfflineQuranTextCache.loadSurah(it.applicationContext, surahNumber) }
-                if (cached != null) {
-                    _selectedSurahState.value = UiState.Success(cached)
-                } else {
-                    _selectedSurahState.value = UiState.Error(
-                        "تعذر تحميل نص السورة بالرسم العثماني. يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً."
-                    )
-                }
+                _selectedSurahState.value = UiState.Error(
+                    "هذه السورة لم تُحفظ بعد على جهازك؛ يرجى الاتصال بالإنترنت لفتحها أول مرة وستُحفظ تلقائياً للقراءة أوفلاين."
+                )
             }
         }
     }
@@ -151,6 +160,13 @@ class QuranViewModel : ViewModel() {
         _tafsirError.value = null
         viewModelScope.launch {
             try {
+                // Cache-first for instant offline tafsir
+                val cached = context?.let { OfflineQuranTextCache.loadTafsir(it.applicationContext, surahNumber) }
+                if (cached != null) {
+                    _tafsirByAyah.value = cached
+                    tafsirLoadedForSurah = surahNumber
+                    return@launch
+                }
                 val resp = QuranNetworkClient.alQuranApi.getSurahTafsirMuyassar(surahNumber)
                 val ayahs = resp.data?.ayahs.orEmpty()
                 if (ayahs.isNotEmpty()) {
@@ -159,22 +175,10 @@ class QuranViewModel : ViewModel() {
                     tafsirLoadedForSurah = surahNumber
                     context?.let { OfflineQuranTextCache.saveTafsir(it.applicationContext, surahNumber, map) }
                 } else {
-                    val cached = context?.let { OfflineQuranTextCache.loadTafsir(it.applicationContext, surahNumber) }
-                    if (cached != null) {
-                        _tafsirByAyah.value = cached
-                        tafsirLoadedForSurah = surahNumber
-                    } else {
-                        _tafsirError.value = "تعذر جلب التفسير الميسّر لهذه السورة حالياً."
-                    }
+                    _tafsirError.value = "تعذر جلب التفسير الميسّر لهذه السورة حالياً."
                 }
             } catch (_: Exception) {
-                val cached = context?.let { OfflineQuranTextCache.loadTafsir(it.applicationContext, surahNumber) }
-                if (cached != null) {
-                    _tafsirByAyah.value = cached
-                    tafsirLoadedForSurah = surahNumber
-                } else {
-                    _tafsirError.value = "يتطلب التفسير الميسّر اتصالاً بالإنترنت (سيُحفظ تلقائياً بعد أول فتح)."
-                }
+                _tafsirError.value = "يتطلب التفسير الميسّر اتصالاً بالإنترنت لأول مرة فقط ثم يُحفظ تلقائياً أوفلاين."
             } finally {
                 _isLoadingTafsir.value = false
             }
@@ -279,7 +283,7 @@ class QuranViewModel : ViewModel() {
         val remaining = (604 - pagesCompleted).coerceAtLeast(0)
         val daysNeeded = if (remaining == 0) 0 else ceil(remaining.toDouble() / pagesPerDay.toDouble()).toInt()
         val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, daysNeeded) }
-        val formatter = SimpleDateFormat("d MMMM yyyy", Locale("ar"))
+        val formatter = SimpleDateFormat("d MMMM yyyy", Locale.forLanguageTag("ar"))
         return KhatmProjection(
             minutesPerDay = minutesPerDay,
             pagesPerDay = pagesPerDay,

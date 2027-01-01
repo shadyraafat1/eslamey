@@ -124,4 +124,14 @@ object AdhkarFavoritesStore {
         }
         return result
     }
+
+    fun clearAll(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        _favoriteIds.value = emptySet()
+        _dailyCounts.value = emptyMap()
+        _claimedStoryIds.value = emptySet()
+        loaded = false
+        loadedDate = ""
+    }
 }

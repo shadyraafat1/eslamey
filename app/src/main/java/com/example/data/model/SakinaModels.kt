@@ -257,7 +257,8 @@ data class Mp3QuranMoshafDto(
     val id: Int = 0,
     val name: String = "",
     val server: String = "",
-    val surah_total: Int = 0
+    val surah_total: Int = 0,
+    val surah_list: String = ""
 )
 
 data class ReciterOption(
@@ -265,9 +266,27 @@ data class ReciterOption(
     val nameAr: String,
     val styleAr: String,
     val searchKeyword: String,
-    val serverBaseUrl: String
+    val serverBaseUrl: String,
+    val availableSurahs: Set<Int>? = null,
+    val customSurahUrls: Map<Int, String> = emptyMap()
 ) {
+    fun hasSurah(surahNumber: Int): Boolean =
+        availableSurahs == null || surahNumber in availableSurahs
+
+    fun nextAvailableSurah(from: Int): Int {
+        if (availableSurahs.isNullOrEmpty()) return if (from >= 114) 1 else from + 1
+        val sorted = availableSurahs.sorted()
+        return sorted.firstOrNull { it > from } ?: sorted.first()
+    }
+
+    fun previousAvailableSurah(from: Int): Int {
+        if (availableSurahs.isNullOrEmpty()) return if (from <= 1) 114 else from - 1
+        val sorted = availableSurahs.sorted()
+        return sorted.lastOrNull { it < from } ?: sorted.last()
+    }
+
     fun buildSurahUrl(surahNumber: Int): String {
+        customSurahUrls[surahNumber]?.let { return it }
         val cleanBase = if (serverBaseUrl.endsWith("/")) serverBaseUrl else "$serverBaseUrl/"
         val padded = surahNumber.toString().padStart(3, '0')
         return "$cleanBase$padded.mp3"

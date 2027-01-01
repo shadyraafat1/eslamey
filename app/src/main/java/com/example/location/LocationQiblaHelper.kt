@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.GeomagneticField
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
@@ -40,6 +41,9 @@ object LocationQiblaHelper {
     private const val KEY_LABEL = "label_ar"
     private const val KEY_COUNTRY = "country_code"
     private const val KEY_METHOD = "calc_method"
+    private const val KEY_MANUAL_MODE = "prefer_manual_city"
+    private const val KEY_CUSTOM_METHOD = "user_custom_calc_method"
+    private const val KEY_ASR_SCHOOL = "user_asr_school"
 
     fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -53,20 +57,59 @@ object LocationQiblaHelper {
         return fine || coarse
     }
 
+    /**
+     * Unified country-to-method mapping aligned with PrayerTimesClient.cities.
+     */
     fun calculationMethodForCountry(countryCode: String?): Int {
         return when (countryCode?.uppercase(Locale.US)) {
-            "EG", "SD", "LY" -> 5 // Egyptian General Authority of Survey
+            "EG", "SD", "LY", "SY", "LB", "PS" -> 5 // Egyptian General Authority of Survey
             "SA", "YE", "BH", "OM" -> 4 // Umm Al-Qura University, Makkah
             "KW" -> 9 // Kuwait
             "QA" -> 10 // Qatar
-            "AE" -> 16 // Dubai
+            "AE" -> 16 // Dubai / UAE
+            "JO" -> 23 // Ministry of Awqaf, Jordan
             "MA" -> 21 // Morocco
             "DZ" -> 19 // Algeria
             "TN" -> 18 // Tunisia
             "TR" -> 13 // Diyanet, Turkey
+            "PK", "IN", "BD", "AF" -> 1 // Karachi
             "US", "CA" -> 2 // ISNA
             else -> 3 // Muslim World League
         }
+    }
+
+    fun isManualCityPreferred(context: Context): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_MANUAL_MODE, false)
+    }
+
+    fun setManualCityPreferred(context: Context, manual: Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_MANUAL_MODE, manual).apply()
+    }
+
+    fun loadAsrMadhab(context: Context): AsrMadhab {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        return AsrMadhab.fromSchoolId(prefs.getInt(KEY_ASR_SCHOOL, 0))
+    }
+
+    fun saveAsrMadhab(context: Context, madhab: AsrMadhab) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_ASR_SCHOOL, madhab.schoolId).apply()
+    }
+
+    /**
+     * Returns user's custom calculation method override, or null when using automatic per-city/country method.
+     */
+    fun loadCustomCalculationMethod(context: Context): Int? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        val raw = prefs.getInt(KEY_CUSTOM_METHOD, -1)
+        return if (raw > 0) raw else null
+    }
+
+    fun saveCustomCalculationMethod(context: Context, methodId: Int?) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit().putInt(KEY_CUSTOM_METHOD, methodId ?: -1).apply()
     }
 
     fun saveResolvedLocation(context: Context, loc: ResolvedUserLocation) {
@@ -77,6 +120,7 @@ object LocationQiblaHelper {
             .putString(KEY_LABEL, loc.labelAr)
             .putString(KEY_COUNTRY, loc.countryCode.orEmpty())
             .putInt(KEY_METHOD, loc.calculationMethod)
+            .putBoolean(KEY_MANUAL_MODE, false)
             .apply()
     }
 
@@ -98,6 +142,18 @@ object LocationQiblaHelper {
 
     fun clearSavedLocation(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_LAT)
+            .remove(KEY_LNG)
+            .remove(KEY_LABEL)
+            .remove(KEY_COUNTRY)
+            .remove(KEY_METHOD)
+            .putBoolean(KEY_MANUAL_MODE, true)
+            .apply()
+    }
+
+    fun clearAllPreferences(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
         prefs.edit().clear().apply()
     }
 
@@ -113,6 +169,28 @@ object LocationQiblaHelper {
         val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(deltaLon)
         val bearingDeg = (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
         return bearingDeg.toFloat()
+    }
+
+    /**
+     * Returns local magnetic declination in degrees (East positive, West negative) so
+     * Magnetic North compass readings are converted accurately to True North.
+     */
+    fun magneticDeclinationDegrees(
+        latitude: Double,
+        longitude: Double,
+        altitudeMeters: Float = 0f,
+        timeMillis: Long = System.currentTimeMillis()
+    ): Float {
+        return try {
+            GeomagneticField(
+                latitude.toFloat(),
+                longitude.toFloat(),
+                altitudeMeters,
+                timeMillis
+            ).declination
+        } catch (_: Exception) {
+            0f
+        }
     }
 
     /**

@@ -96,7 +96,7 @@ fun OnboardingScreen(
                     icon = Icons.Rounded.Mosque,
                     accentPrimary = EmeraldDeep,
                     accentSecondary = GoldChampagne,
-                    description = "ثيم زمردي داكن مع لمسات ذهبية، خطاب شبابي محفّز، نصائح عملية وتشجيع على صلاة الجماعة، وغرفة فضفضة مخصصة للشباب فقط.",
+                    description = "ثيم زمردي داكن مع لمسات ذهبية، خطاب شبابي محفّز، نصائح عملية وتشجيع على صلاة الجماعة، وغرفة فضفضة موحّدة بهوية مجهولة تماماً.",
                     selected = selectedPersona == UserPersona.YOUTH,
                     onClick = { selectedPersona = UserPersona.YOUTH }
                 )
@@ -108,7 +108,7 @@ fun OnboardingScreen(
                     icon = Icons.Rounded.Spa,
                     accentPrimary = RoseDusty,
                     accentSecondary = PeachChampagne,
-                    description = "ثيم باستيل دافئ وراقٍ، خطاب لطيف ومحبب بأسلوب السُنة النبوية والترغيب في الحياء والحجاب، وغرفة فضفضة مخصصة للبنات فقط.",
+                    description = "ثيم باستيل دافئ وراقٍ، خطاب لطيف ومحبب بأسلوب السُنة النبوية والترغيب في الحياء والحجاب، وغرفة فضفضة موحّدة بهوية مجهولة تماماً.",
                     selected = selectedPersona == UserPersona.GIRL,
                     onClick = { selectedPersona = UserPersona.GIRL }
                 )

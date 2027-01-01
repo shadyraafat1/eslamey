@@ -225,7 +225,7 @@ fun HomeScreen(
             )
         }
 
-        items(tips) { tip ->
+        items(tips, key = { it.title }) { tip ->
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -707,7 +707,7 @@ private fun DailyMoodCheckInCard(
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(MoodType.entries) { mood ->
+                items(MoodType.entries, key = { it.name }) { mood ->
                     Surface(
                         onClick = { onSelectMood(mood) },
                         shape = RoundedCornerShape(16.dp),

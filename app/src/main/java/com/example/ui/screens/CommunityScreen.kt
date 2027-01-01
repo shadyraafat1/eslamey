@@ -182,7 +182,7 @@ private fun AnonymousSupportRoomTab(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(topicTags) { tag ->
+                        items(topicTags, key = { it }) { tag ->
                             FilterChip(
                                 selected = selectedTag == tag,
                                 onClick = { selectedTag = tag },

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,9 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -29,8 +32,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,13 +60,15 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.EmeraldMidnight
 import com.example.ui.theme.GoldChampagne
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -69,6 +76,7 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -164,7 +172,12 @@ fun AuthScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "متابعة رحيمة للصلاة والمزاج اليومي، خطة 7 أيام للثبات، قرآن كريم بالرسم العثماني مع تلاوات حقيقية، وحائط دعوات وغرف فضفضة سرية آمنة تماماً.",
+                        text = "(سورة الرعد • الآية ٢٨)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFD9C789)
+                    )
+                    Text(
+                        text = "متابعة رحيمة للصلاة والمزاج اليومي، خطة 7 أيام للثبات، قرآن كريم بالرسم العثماني مع تلاوات وأذكار بأصوات حقيقية، وحائط دعوات وغرفة فضفضة موحّدة بهوية مجهولة تماماً.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFD6E6E0),
                         textAlign = TextAlign.Center
@@ -193,7 +206,7 @@ fun AuthScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            if (errorMessage != null) {
+            errorMessage?.let { msg ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = Color(0xFF4C1818),
@@ -202,7 +215,7 @@ fun AuthScreen(
                         .padding(bottom = 12.dp)
                 ) {
                     Text(
-                        text = errorMessage!!,
+                        text = msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFFFD6D6),
                         textAlign = TextAlign.Center,
@@ -251,7 +264,7 @@ fun AuthScreen(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Rounded.Login,
+                        imageVector = Icons.AutoMirrored.Rounded.Login,
                         contentDescription = "تسجيل الدخول عبر Google",
                         modifier = Modifier.size(22.dp)
                     )
@@ -261,6 +274,31 @@ fun AuthScreen(
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onContinueAsGuest,
+                enabled = !isLoading,
+                border = BorderStroke(1.dp, GoldChampagne.copy(alpha = 0.55f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF3DFA2)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("continue_guest_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WifiOff,
+                    contentDescription = "المتابعة بدون حساب",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "المتابعة بدون حساب (وضع أوفلاين)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                )
             }
 
             Spacer(Modifier.height(14.dp))
@@ -274,11 +312,36 @@ fun AuthScreen(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "يتم حفظ وردك وصلواتك وخططك سحابياً تلقائياً",
+                    text = "مواقيت الصلاة والأذان والقرآن والأذكار والقبلة تعمل بدون تسجيل دخول",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFA7C4BA)
+                    color = Color(0xFFA7C4BA),
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            TextButton(
+                onClick = { showPrivacyPolicy = true },
+                modifier = Modifier.testTag("auth_privacy_policy_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Policy,
+                    contentDescription = "سياسة الخصوصية",
+                    tint = GoldChampagne.copy(alpha = 0.85f),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "سياسة الخصوصية وحماية البيانات",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFD9C789)
                 )
             }
         }
+    }
+
+    if (showPrivacyPolicy) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
     }
 }

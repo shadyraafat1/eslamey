@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -93,7 +94,9 @@ import com.example.data.model.UserProfile
 import com.example.data.remote.AlAdhanData
 import com.example.data.remote.MuezzinOption
 import com.example.data.remote.PrayerTimesClient
+import com.example.location.AsrMadhab
 import com.example.location.LocationQiblaHelper
+import com.example.location.OfflinePrayerCalculator
 import com.example.notifications.SakinaAlarmScheduler
 import com.example.notifications.SakinaNotificationHelper
 import com.example.notifications.SmartRemindersStore
@@ -137,11 +140,21 @@ fun PrayerAdhanScreen(
     val gpsLocationLabel by prayerAdhanViewModel.gpsLocationLabel.collectAsStateWithLifecycle()
     val downloadingKeys by prayerAdhanViewModel.downloadingKeys.collectAsStateWithLifecycle()
     val downloadedKeys by prayerAdhanViewModel.downloadedKeys.collectAsStateWithLifecycle()
+    val asrMadhab by prayerAdhanViewModel.asrMadhab.collectAsStateWithLifecycle()
+    val customMethodId by prayerAdhanViewModel.customMethodId.collectAsStateWithLifecycle()
+    val isOfflineCalculated by prayerAdhanViewModel.isOfflineCalculated.collectAsStateWithLifecycle()
     val smartConfig by SmartRemindersStore.config.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
+        prayerAdhanViewModel.loadSavedCalculationPrefs(context)
         prayerAdhanViewModel.syncOfflineIndex(context)
         SmartRemindersStore.loadConfig(context)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            prayerAdhanViewModel.stopAdhan()
+        }
     }
 
     val selectedCity = remember(profile.prayerCityId) {
@@ -162,6 +175,9 @@ fun PrayerAdhanScreen(
     var ignoringBattery by remember {
         mutableStateOf(SakinaAlarmScheduler.isIgnoringBatteryOptimizations(context))
     }
+    var canFullScreenIntent by remember {
+        mutableStateOf(SakinaAlarmScheduler.canUseFullScreenIntent(context))
+    }
     var bgTestStatus by remember { mutableStateOf<String?>(null) }
     var pendingActionAfterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var isDetectingGps by remember { mutableStateOf(false) }
@@ -173,6 +189,7 @@ fun PrayerAdhanScreen(
                 hasNotifPermission = SakinaNotificationHelper.hasNotificationPermission(context)
                 canExactAlarm = SakinaAlarmScheduler.canScheduleExactAlarms(context)
                 ignoringBattery = SakinaAlarmScheduler.isIgnoringBatteryOptimizations(context)
+                canFullScreenIntent = SakinaAlarmScheduler.canUseFullScreenIntent(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -268,12 +285,10 @@ fun PrayerAdhanScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            prayerAdhanViewModel.loadTimingsForCity(
-                                city = selectedCity,
+                            prayerAdhanViewModel.reloadActiveLocation(
                                 context = context,
                                 adhanEnabled = profile.adhanNotificationsEnabled,
-                                muezzinId = profile.selectedMuezzinId,
-                                forceRefresh = true
+                                muezzinId = profile.selectedMuezzinId
                             )
                         },
                         modifier = Modifier.testTag("prayer_adhan_refresh_button")
@@ -392,6 +407,20 @@ fun PrayerAdhanScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                                 )
+                            }
+
+                            if (isOfflineCalculated) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = StatusOnTimeGreen.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = "محسوب فلكياً أوفلاين • يعمل بدون إنترنت",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = StatusOnTimeGreen,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
 
                             Text(
@@ -520,12 +549,20 @@ fun PrayerAdhanScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PrayerTimesClient.cities) { city ->
+                        items(PrayerTimesClient.cities, key = { it.id }) { city ->
                             val isSelected = gpsLocationLabel == null && city.id == selectedCity.id
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
                                     gpsStatusMessage = null
+                                    LocationQiblaHelper.clearSavedLocation(context)
+                                    prayerAdhanViewModel.loadTimingsForCity(
+                                        city = city,
+                                        context = context,
+                                        adhanEnabled = profile.adhanNotificationsEnabled,
+                                        muezzinId = profile.selectedMuezzinId,
+                                        forceRefresh = true
+                                    )
                                     onSelectCity(city.id)
                                 },
                                 label = { Text("${city.nameAr} (${city.countryAr})") },
@@ -604,6 +641,106 @@ fun PrayerAdhanScreen(
                 }
             }
 
+            // 4.5 Jurisprudence (Asr Madhab) & Calculation Method Selector
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = "إعدادات الحساب الفقهي",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "مذهب صلاة العصر وطريقة الحساب الفلكي",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AsrMadhab.entries.forEach { madhab ->
+                                FilterChip(
+                                    selected = asrMadhab == madhab,
+                                    onClick = {
+                                        prayerAdhanViewModel.updateAsrMadhab(
+                                            context = context,
+                                            madhab = madhab,
+                                            adhanEnabled = profile.adhanNotificationsEnabled,
+                                            muezzinId = profile.selectedMuezzinId
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (madhab == AsrMadhab.SHAFI) "الجمهور (شافعي/مالكي/حنبلي)" else "المذهب الحنفي",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("asr_madhab_${madhab.schoolId}")
+                                )
+                            }
+                        }
+                        Text(
+                            text = "طريقة الحساب (الفجر والعشاء):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "auto") {
+                                FilterChip(
+                                    selected = customMethodId == null,
+                                    onClick = {
+                                        prayerAdhanViewModel.updateCustomCalculationMethod(
+                                            context = context,
+                                            methodId = null,
+                                            adhanEnabled = profile.adhanNotificationsEnabled,
+                                            muezzinId = profile.selectedMuezzinId
+                                        )
+                                    },
+                                    label = { Text("تلقائي حسب البلد", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("calc_method_auto")
+                                )
+                            }
+                            items(OfflinePrayerCalculator.methods, key = { it.id }) { m ->
+                                FilterChip(
+                                    selected = customMethodId == m.id,
+                                    onClick = {
+                                        prayerAdhanViewModel.updateCustomCalculationMethod(
+                                            context = context,
+                                            methodId = m.id,
+                                            adhanEnabled = profile.adhanNotificationsEnabled,
+                                            muezzinId = profile.selectedMuezzinId
+                                        )
+                                    },
+                                    label = { Text(m.nameAr, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("calc_method_${m.id}")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 5. Adhan Device Alerts & Muezzin Voice Picker
             item {
                 Card(
@@ -670,13 +807,14 @@ fun PrayerAdhanScreen(
 
                         PrayerTimesClient.muezzins.forEach { muezzin ->
                             val adhanOfflineKey = OfflineAudioCache.adhanKey(muezzin.id)
+                            val isBundledOrCached = muezzin.id == "alafasy" || adhanOfflineKey in downloadedKeys
                             MuezzinChoiceRow(
                                 muezzin = muezzin,
                                 isSelected = muezzin.id == selectedMuezzin.id,
                                 isPlaying = soundState.playingMuezzinId == muezzin.id && !soundState.isLoadingAdhan,
                                 isLoading = soundState.playingMuezzinId == muezzin.id && soundState.isLoadingAdhan,
                                 isDownloadingOffline = adhanOfflineKey in downloadingKeys,
-                                isDownloadedOffline = adhanOfflineKey in downloadedKeys,
+                                isDownloadedOffline = isBundledOrCached,
                                 onSelect = { onSelectMuezzin(muezzin.id, muezzin.nameAr) },
                                 onPreviewToggle = {
                                     prayerAdhanViewModel.previewMuezzin(context, muezzin)
@@ -804,21 +942,25 @@ fun PrayerAdhanScreen(
             // 5.5 Background Adhan Reliability Center (Prayer Now style)
             item {
                 val muezzinOfflineKey = OfflineAudioCache.adhanKey(selectedMuezzin.id)
-                val isMuezzinCached = muezzinOfflineKey in downloadedKeys
+                val isMuezzinCached = selectedMuezzin.id == "alafasy" || muezzinOfflineKey in downloadedKeys
                 val isMuezzinDownloading = muezzinOfflineKey in downloadingKeys
-                val readyChecks = listOf(
-                    hasNotifPermission,
-                    canExactAlarm,
-                    ignoringBattery,
-                    isMuezzinCached
-                ).count { it }
+                val isAndroid14Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                val checks = buildList {
+                    add(hasNotifPermission)
+                    add(canExactAlarm)
+                    add(ignoringBattery)
+                    add(isMuezzinCached)
+                    if (isAndroid14Plus) add(canFullScreenIntent)
+                }
+                val readyChecks = checks.count { it }
+                val totalChecks = checks.size
 
                 Card(
                     shape = RoundedCornerShape(24.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     border = BorderStroke(
                         1.dp,
-                        if (readyChecks >= 3) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                        if (readyChecks >= totalChecks - 1) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                         else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier
@@ -859,7 +1001,7 @@ fun PrayerAdhanScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "جاهزية الجهاز: $readyChecks / 4 — يعمل حتى لو التطبيق مغلق أو الشاشة مقفولة",
+                                        text = "جاهزية الجهاز: $readyChecks / $totalChecks — يعمل حتى لو التطبيق مغلق أو الشاشة مقفولة",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -917,23 +1059,16 @@ fun PrayerAdhanScreen(
                             }
                         )
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            OutlinedButton(
-                                onClick = { SakinaAlarmScheduler.openFullScreenIntentSettings(context) },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("reliability_fullscreen_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.OpenInFull,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text("إعدادات الظهور على شاشة القفل")
-                            }
+                        if (isAndroid14Plus) {
+                            ReliabilityCheckRow(
+                                icon = Icons.Rounded.OpenInFull,
+                                title = "الظهور على شاشة القفل (أندرويد 14+)",
+                                subtitle = if (canFullScreenIntent) "مسموح — تظهر شاشة الأذان حتى مع قفل الهاتف" else "اسمح بالظهور الكامل لتعرض شاشة الأذان فوق القفل",
+                                isReady = canFullScreenIntent,
+                                actionLabel = "ضبط",
+                                testTag = "reliability_fullscreen_btn",
+                                onAction = { SakinaAlarmScheduler.openFullScreenIntentSettings(context) }
+                            )
                         }
 
                         Button(
@@ -1013,12 +1148,12 @@ fun PrayerAdhanScreen(
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
-                                        text = "تنبيه «صلِّ على محمد ﷺ»",
+                                        text = "تنبيه «صلِّ على محمد ﷺ» (صوت بشري حقيقي)",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "إشعار دوري على جهازك مع تلاوة حقيقية لآية الصلاة على النبي ﷺ",
+                                        text = "تذكير بصوت بشري حقيقي للذكر أو تلاوة الآية — مدمج أوفلاين بدون صوت آلي",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1056,7 +1191,7 @@ fun PrayerAdhanScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = "تشغيل تلاوة حقيقية للآية عند التنبيه (بدون صوت آلي)",
+                                    text = "تشغيل صوت بشري حقيقي عند التنبيه (بدون صوت آلي)",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1073,14 +1208,24 @@ fun PrayerAdhanScreen(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
-                                fontFamily = AmiriFontFamily,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "﴿إِنَّ اللَّهَ وَمَلَائِكَتَهُ يُصَلُّونَ عَلَى النَّبِيِّ يَا أَيُّهَا الَّذِينَ آمَنُوا صَلُّوا عَلَيْهِ وَسَلِّمُوا تَسْلِيمًا﴾",
+                                    fontFamily = AmiriFontFamily,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "(سورة الأحزاب • الآية ٥٦)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                )
+                            }
                         }
 
                         HorizontalDivider()
@@ -1092,7 +1237,7 @@ fun PrayerAdhanScreen(
                         )
 
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(SalawatIntervalPresets) { (minutes, label) ->
+                            items(SalawatIntervalPresets, key = { it.first }) { (minutes, label) ->
                                 FilterChip(
                                     selected = activeInterval == minutes,
                                     onClick = { onSelectSalawatInterval(minutes) },
@@ -1116,7 +1261,8 @@ fun PrayerAdhanScreen(
                                 val isPlayingThis = soundState.playingSalawatIndex == idx && !soundState.isLoadingSalawat
                                 val isLoadingThis = soundState.playingSalawatIndex == idx && soundState.isLoadingSalawat
                                 val salawatOfflineKey = OfflineAudioCache.salawatKey(reciter.id)
-                                val isSalawatCached = salawatOfflineKey in downloadedKeys
+                                val isSalawatBundled = reciter.bundledRawResId != null
+                                val isSalawatCached = isSalawatBundled || salawatOfflineKey in downloadedKeys
                                 val isSalawatDownloading = salawatOfflineKey in downloadingKeys
                                 Surface(
                                     onClick = { onSelectSalawatPhrase(idx) },
@@ -1163,10 +1309,10 @@ fun PrayerAdhanScreen(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = if (isSalawatCached) {
-                                                    "${reciter.subtitleAr} • محفوظ بدون إنترنت"
-                                                } else {
-                                                    reciter.subtitleAr
+                                                text = when {
+                                                    isSalawatBundled -> "${reciter.subtitleAr} • مدمج أوفلاين ✓"
+                                                    isSalawatCached -> "${reciter.subtitleAr} • محفوظ بدون إنترنت ✓"
+                                                    else -> reciter.subtitleAr
                                                 },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1174,7 +1320,7 @@ fun PrayerAdhanScreen(
                                         }
                                         IconButton(
                                             onClick = {
-                                                if (!isSalawatDownloading) {
+                                                if (!isSalawatDownloading && !isSalawatCached) {
                                                     prayerAdhanViewModel.downloadSalawatOffline(context, reciter) { ok ->
                                                         Toast.makeText(
                                                             context,
@@ -1234,7 +1380,8 @@ fun PrayerAdhanScreen(
                         }
 
                         val activeSalawat = PrayerTimesClient.salawatByIndex(activeReciterIdx)
-                        val isActiveSalawatCached = OfflineAudioCache.salawatKey(activeSalawat.id) in downloadedKeys
+                        val isActiveSalawatCached = activeSalawat.bundledRawResId != null ||
+                            OfflineAudioCache.salawatKey(activeSalawat.id) in downloadedKeys
                         val isActiveSalawatDownloading = OfflineAudioCache.salawatKey(activeSalawat.id) in downloadingKeys
                         if (!isActiveSalawatCached) {
                             OutlinedButton(
@@ -1373,8 +1520,8 @@ fun PrayerAdhanScreen(
                             }
                         )
                         SmartReminderToggleRow(
-                            title = "تذكير أذكار الصباح (6:30 ص)",
-                            subtitle = "حصنك اليومي وبداية مباركة ليومك",
+                            title = "تذكير أذكار الصباح (بعد الفجر بـ 20 د)",
+                            subtitle = "يتكيّف تلقائياً مع وقت الفجر في مدينتك",
                             checked = smartConfig.morningAdhkarEnabled,
                             tag = "smart_morning_adhkar_switch",
                             onCheckedChange = { enabled ->
@@ -1384,8 +1531,8 @@ fun PrayerAdhanScreen(
                             }
                         )
                         SmartReminderToggleRow(
-                            title = "تذكير أذكار المساء (5:00 م)",
-                            subtitle = "طمأنينة للقلب وحفظ قبل غروب الشمس",
+                            title = "تذكير أذكار المساء (بعد العصر بـ 30 د)",
+                            subtitle = "يتكيّف تلقائياً مع وقت العصر قبل غروب الشمس",
                             checked = smartConfig.eveningAdhkarEnabled,
                             tag = "smart_evening_adhkar_switch",
                             onCheckedChange = { enabled ->
@@ -1396,7 +1543,7 @@ fun PrayerAdhanScreen(
                         )
                         SmartReminderToggleRow(
                             title = "سنن يوم الجمعة (الكهف + ساعة الإجابة)",
-                            subtitle = "تذكير بسورة الكهف صباحاً وساعة الاستجابة عصراً",
+                            subtitle = "تذكير بسورة الكهف صباحاً وآخر ساعة قبل المغرب",
                             checked = smartConfig.fridaySunnahEnabled,
                             tag = "smart_friday_sunnah_switch",
                             onCheckedChange = { enabled ->

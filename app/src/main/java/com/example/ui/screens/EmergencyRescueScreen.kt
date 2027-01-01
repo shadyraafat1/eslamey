@@ -319,6 +319,14 @@ fun EmergencyRescueScreen(
                 )
             }
 
+            Text(
+                text = "تنبيه لطيف: هذا الدعم الإيماني عونٌ لك في لحظة الضعف، ولا يغني عن استشارة مختص نفسي أو طبيب عند استمرار الضيق أو الأزمات.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF9AC2B5),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+
             Spacer(Modifier.height(12.dp))
         }
     }

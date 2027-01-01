@@ -9,7 +9,20 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.audio.AdhkarAudioPlayer
+import com.example.data.audio.OfflineAudioCache
+import com.example.data.audio.QuranPlaybackService
+import com.example.data.audio.SakinaSoundController
+import com.example.data.content.AdhkarFavoritesStore
+import com.example.data.content.RamadanPrefsStore
+import com.example.location.LocationQiblaHelper
+import com.example.notifications.AdhanPlaybackService
+import com.example.notifications.SakinaAlarmScheduler
+import com.example.notifications.SmartRemindersStore
+import com.example.widget.SakinaHomeWidgetProvider
+import com.example.widget.SakinaWidgetStore
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -30,6 +43,24 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+fun clearAllLocalUserData(context: Context) {
+    val appCtx = context.applicationContext
+    SakinaSoundController.stopAllAudio()
+    AdhkarAudioPlayer.stop()
+    AdhanPlaybackService.stopAdhan(appCtx)
+    QuranPlaybackService.stop(appCtx)
+    SakinaAlarmScheduler.cancelAllAlarms(appCtx)
+    LocationQiblaHelper.clearAllPreferences(appCtx)
+    SmartRemindersStore.clearAll(appCtx)
+    AdhkarFavoritesStore.clearAll(appCtx)
+    RamadanPrefsStore.clearAll(appCtx)
+    OfflineAudioCache.clearBookmark(appCtx)
+    SakinaWidgetStore.clearAll(appCtx)
+    appCtx.getSharedPreferences("sakina_parental_lock", Context.MODE_PRIVATE).edit().clear().apply()
+    appCtx.getSharedPreferences("sakina_guest_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+    SakinaHomeWidgetProvider.updateAllWidgets(appCtx)
 }
 
 fun attemptAutoSignIn(
@@ -113,18 +144,19 @@ fun onGoogleSignInClicked(
                 onAuthError("نوع بيانات الاعتماد غير متوقع.")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
+            if (BuildConfig.DEBUG) Log.w(AUTH_TAG, "Google Sign-In flow cancelled")
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(AUTH_TAG, "Google Sign-In failed", e)
+            if (BuildConfig.DEBUG) Log.e(AUTH_TAG, "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "تعذر تسجيل الدخول، يرجى المحاولة مرة أخرى.")
         }
     }
 }
 
 fun signOutUser(
+    context: Context,
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
@@ -134,8 +166,9 @@ fun signOutUser(
             try {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
+                if (BuildConfig.DEBUG) Log.w(AUTH_TAG, "Failed to clear credential state")
             } finally {
+                clearAllLocalUserData(context)
                 Firebase.auth.signOut()
                 onSignOutComplete()
             }

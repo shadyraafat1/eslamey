@@ -5,9 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -22,6 +25,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.content.OfflineQuranCatalog
 import com.example.data.model.ReciterOption
 import com.example.data.remote.QuranNetworkClient
 import kotlinx.coroutines.CoroutineScope
@@ -37,12 +41,23 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+data class AudioPlayerState(
+    val currentSurahNumber: Int = 1,
+    val currentSurahName: String = "سُورَةُ ٱلْفَاتِحَةِ",
+    val selectedReciter: ReciterOption = QuranNetworkClient.defaultReciters.first(),
+    val isLoading: Boolean = false,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val isPlayingOffline: Boolean = false,
+    val sleepTimerRemainingSec: Int = 0,
+    val stopAfterCurrentSurah: Boolean = false,
+    val errorMessage: String? = null
+)
+
 /**
  * Foreground MediaPlayback Service that keeps Quran recitation playing seamlessly
  * when the user switches apps, minimizes Sakina, or locks the device screen.
- * Includes framework MediaSession for Bluetooth/headset/lock-screen controls,
- * notification tap directly opening the Quran tab, Sleep Timer (15/30/60m or end of Surah),
- * PARTIAL_WAKE_LOCK, Audio Focus handling, and auto-advance.
  */
 class QuranPlaybackService : Service() {
 
@@ -50,10 +65,20 @@ class QuranPlaybackService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
-    private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var mediaSession: MediaSession? = null
     private var wasPlayingBeforeFocusLoss = false
+    private var noisyReceiverRegistered = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                if (_state.value.isPlaying) {
+                    pauseInternal()
+                }
+            }
+        }
+    }
 
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -93,6 +118,23 @@ class QuranPlaybackService : Service() {
         super.onCreate()
         ensureChannel(this)
         initMediaSession()
+        if (!noisyReceiverRegistered) {
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(becomingNoisyReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(becomingNoisyReceiver, filter)
+            }
+            noisyReceiverRegistered = true
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep playing seamlessly in background if actively reciting; otherwise clean up
+        if (!_state.value.isPlaying && !_state.value.isLoading) {
+            stopAndShutdown()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun initMediaSession() {
@@ -120,25 +162,11 @@ class QuranPlaybackService : Service() {
                     }
                 }
 
-                override fun onPause() {
-                    pauseInternal()
-                }
-
-                override fun onSkipToNext() {
-                    skipToNextInternal()
-                }
-
-                override fun onSkipToPrevious() {
-                    skipToPreviousInternal()
-                }
-
-                override fun onSeekTo(pos: Long) {
-                    seekToInternal(pos)
-                }
-
-                override fun onStop() {
-                    stopAndShutdown()
-                }
+                override fun onPause() = pauseInternal()
+                override fun onSkipToNext() = skipToNextInternal()
+                override fun onSkipToPrevious() = skipToPreviousInternal()
+                override fun onSeekTo(pos: Long) = seekToInternal(pos)
+                override fun onStop() = stopAndShutdown()
             })
             isActive = true
         }
@@ -184,10 +212,17 @@ class QuranPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel(this)
         initMediaSession()
-        when (intent?.action) {
+        val action = intent?.action
+        if (action == null) {
+            stopAndShutdown()
+            return START_NOT_STICKY
+        }
+        when (action) {
             ACTION_PLAY -> {
                 val surahNum = intent.getIntExtra(EXTRA_SURAH_NUMBER, _state.value.currentSurahNumber)
-                val surahName = intent.getStringExtra(EXTRA_SURAH_NAME) ?: _state.value.currentSurahName
+                val surahName = intent.getStringExtra(EXTRA_SURAH_NAME)
+                    ?: surahNamesMap[surahNum]
+                    ?: _state.value.currentSurahName
                 val reciterId = intent.getStringExtra(EXTRA_RECITER_ID)
                 val reciter = availableReciters.firstOrNull { it.id == reciterId }
                     ?: _state.value.selectedReciter
@@ -212,40 +247,31 @@ class QuranPlaybackService : Service() {
                 seekToInternal(posMs)
             }
 
-            ACTION_NEXT -> {
-                skipToNextInternal()
-            }
-
-            ACTION_PREV -> {
-                skipToPreviousInternal()
-            }
+            ACTION_NEXT -> skipToNextInternal()
+            ACTION_PREV -> skipToPreviousInternal()
 
             ACTION_SET_SLEEP_TIMER -> {
                 val minutes = intent.getIntExtra(EXTRA_SLEEP_MINUTES, 0)
                 setSleepTimerInternal(minutes)
             }
 
-            ACTION_STOP -> {
-                stopAndShutdown()
-            }
+            ACTION_STOP -> stopAndShutdown()
         }
         return START_NOT_STICKY
     }
 
     private fun skipToNextInternal() {
-        val current = _state.value.currentSurahNumber
-        val nextNum = if (current >= 114) 1 else current + 1
-        val nextName = surahNamesMap[nextNum] ?: "سورة رقم $nextNum"
         val reciter = _state.value.selectedReciter
+        val nextNum = reciter.nextAvailableSurah(_state.value.currentSurahNumber)
+        val nextName = surahNamesMap[nextNum] ?: "سورة رقم $nextNum"
         startForegroundSafe(buildNotification(nextName, reciter.nameAr, isPlaying = false, isLoading = true))
         playSurahInternal(nextNum, nextName, reciter)
     }
 
     private fun skipToPreviousInternal() {
-        val current = _state.value.currentSurahNumber
-        val prevNum = if (current <= 1) 114 else current - 1
-        val prevName = surahNamesMap[prevNum] ?: "سورة رقم $prevNum"
         val reciter = _state.value.selectedReciter
+        val prevNum = reciter.previousAvailableSurah(_state.value.currentSurahNumber)
+        val prevName = surahNamesMap[prevNum] ?: "سورة رقم $prevNum"
         startForegroundSafe(buildNotification(prevName, reciter.nameAr, isPlaying = false, isLoading = true))
         playSurahInternal(prevNum, prevName, reciter)
     }
@@ -259,28 +285,32 @@ class QuranPlaybackService : Service() {
             }
 
             minutes < 0 -> {
-                // End of current Surah
                 _state.update { it.copy(sleepTimerRemainingSec = 0, stopAfterCurrentSurah = true) }
             }
 
             else -> {
                 val totalSeconds = minutes * 60
                 _state.update { it.copy(sleepTimerRemainingSec = totalSeconds, stopAfterCurrentSurah = false) }
-                sleepTimerJob = serviceScope.launch {
-                    var remaining = totalSeconds
-                    while (isActive && remaining > 0) {
-                        delay(1000L)
-                        remaining -= 1
-                        _state.update { it.copy(sleepTimerRemainingSec = remaining) }
-                    }
-                    if (isActive && remaining <= 0) {
-                        stopAndShutdown()
-                    }
-                }
+                launchSleepCountdownJob(totalSeconds)
             }
         }
         if (_state.value.isPlaying || _state.value.isLoading || _state.value.positionMs > 0L) {
             updateNotification()
+        }
+    }
+
+    private fun launchSleepCountdownJob(startSeconds: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = serviceScope.launch {
+            var remaining = startSeconds
+            while (isActive && remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                _state.update { it.copy(sleepTimerRemainingSec = remaining) }
+            }
+            if (isActive && remaining <= 0) {
+                stopAndShutdown()
+            }
         }
     }
 
@@ -301,9 +331,25 @@ class QuranPlaybackService : Service() {
     }
 
     private fun playSurahInternal(surahNumber: Int, surahName: String, reciter: ReciterOption) {
+        if (!reciter.hasSurah(surahNumber)) {
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    isPlaying = false,
+                    errorMessage = "سورة ${surahName.removePrefix("سُورَةُ ")} غير متوفرة بصوت ${reciter.nameAr}؛ اختر سورة متاحة من القائمة أو بدّل القارئ."
+                )
+            }
+            return
+        }
+
         stopPlayerOnly()
-        acquireWakeLock()
         requestAudioFocus()
+
+        // If the user configured a sleep timer before tapping Play, arm the countdown now!
+        val pendingSleepSec = _state.value.sleepTimerRemainingSec
+        if (pendingSleepSec > 0 && sleepTimerJob == null) {
+            launchSleepCountdownJob(pendingSleepSec)
+        }
 
         val localFile = OfflineAudioCache.getLocalSurahFile(this, reciter.id, surahNumber)
         val dataSource = localFile?.absolutePath ?: reciter.buildSurahUrl(surahNumber)
@@ -355,14 +401,13 @@ class QuranPlaybackService : Service() {
                         _state.update { it.copy(stopAfterCurrentSurah = false) }
                         stopAndShutdown()
                     } else {
-                        val nextNum = if (surahNumber >= 114) 1 else surahNumber + 1
+                        val nextNum = reciter.nextAvailableSurah(surahNumber)
                         val nextName = surahNamesMap[nextNum] ?: "سورة رقم $nextNum"
                         playSurahInternal(nextNum, nextName, reciter)
                     }
                 }
                 setOnErrorListener { _, _, _ ->
                     progressJob?.cancel()
-                    releaseWakeLock()
                     _state.update {
                         it.copy(
                             isLoading = false,
@@ -378,7 +423,6 @@ class QuranPlaybackService : Service() {
             }
             mediaPlayer = mp
         } catch (_: Exception) {
-            releaseWakeLock()
             _state.update {
                 it.copy(
                     isLoading = false,
@@ -400,11 +444,7 @@ class QuranPlaybackService : Service() {
             return
         }
         try {
-            if (mp.isPlaying) {
-                pauseInternal()
-            } else {
-                resumeInternal()
-            }
+            if (mp.isPlaying) pauseInternal() else resumeInternal()
         } catch (_: Exception) {
             playSurahInternal(cur.currentSurahNumber, cur.currentSurahName, cur.selectedReciter)
         }
@@ -416,7 +456,6 @@ class QuranPlaybackService : Service() {
         } catch (_: Exception) {
         }
         progressJob?.cancel()
-        releaseWakeLock()
         _state.update { it.copy(isPlaying = false) }
         updateMediaSessionState()
         updateNotification()
@@ -427,7 +466,10 @@ class QuranPlaybackService : Service() {
 
     private fun resumeInternal() {
         requestAudioFocus()
-        acquireWakeLock()
+        val pendingSleepSec = _state.value.sleepTimerRemainingSec
+        if (pendingSleepSec > 0 && sleepTimerJob == null) {
+            launchSleepCountdownJob(pendingSleepSec)
+        }
         try {
             mediaPlayer?.start()
             _state.update { it.copy(isPlaying = true, errorMessage = null) }
@@ -458,6 +500,10 @@ class QuranPlaybackService : Service() {
         }
     }
 
+    /**
+     * Updates UI seekbar flow every 1000ms without redundant Binder IPC calls to MediaSession
+     * (Android extrapolates MediaSession progress natively from PlaybackState speed=1f).
+     */
     private fun startProgressPolling() {
         progressJob?.cancel()
         progressJob = serviceScope.launch {
@@ -472,13 +518,12 @@ class QuranPlaybackService : Service() {
                                     durationMs = mp.duration.coerceAtLeast(0).toLong()
                                 )
                             }
-                            updateMediaSessionState()
                         }
                     } catch (_: Exception) {
                         break
                     }
                 }
-                delay(500L)
+                delay(1000L)
             }
         }
     }
@@ -531,6 +576,56 @@ class QuranPlaybackService : Service() {
             }
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mediaStyle = Notification.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2)
+            mediaSession?.sessionToken?.let { token ->
+                mediaStyle.setMediaSession(token)
+            }
+
+            val prevAction = Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_media_previous),
+                "السابقة",
+                prevPending
+            ).build()
+            val toggleAction = Notification.Action.Builder(
+                Icon.createWithResource(
+                    this,
+                    if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+                ),
+                if (isPlaying) "إيقاف مؤقت" else "تشغيل",
+                togglePending
+            ).build()
+            val nextAction = Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_media_next),
+                "التالية",
+                nextPending
+            ).build()
+            val stopAction = Notification.Action.Builder(
+                Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                "إغلاق",
+                stopPending
+            ).build()
+
+            return Notification.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(surahName)
+                .setContentText(subtitle)
+                .setSubText("تلاوة القرآن الكريم • سكينة")
+                .setOngoing(isPlaying || isLoading)
+                .setOnlyAlertOnce(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setContentIntent(openPending)
+                .setDeleteIntent(stopPending)
+                .addAction(prevAction)
+                .addAction(toggleAction)
+                .addAction(nextAction)
+                .addAction(stopAction)
+                .setStyle(mediaStyle)
+                .build()
+        }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(surahName)
@@ -542,6 +637,7 @@ class QuranPlaybackService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setContentIntent(openPending)
+            .setDeleteIntent(stopPending)
             .addAction(android.R.drawable.ic_media_previous, "السابقة", prevPending)
             .addAction(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
@@ -603,28 +699,6 @@ class QuranPlaybackService : Service() {
         }
     }
 
-    private fun acquireWakeLock() {
-        try {
-            if (wakeLock == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sakina:quran_playback_lock").apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(3 * 60 * 60_000L)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        } catch (_: Exception) {
-        }
-    }
-
     private fun stopPlayerOnly() {
         progressJob?.cancel()
         progressJob = null
@@ -646,7 +720,6 @@ class QuranPlaybackService : Service() {
         sleepTimerJob = null
         stopPlayerOnly()
         abandonAudioFocus()
-        releaseWakeLock()
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -665,10 +738,16 @@ class QuranPlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (noisyReceiverRegistered) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver)
+            } catch (_: Exception) {
+            }
+            noisyReceiverRegistered = false
+        }
         sleepTimerJob?.cancel()
         stopPlayerOnly()
         abandonAudioFocus()
-        releaseWakeLock()
         mediaSession?.run {
             isActive = false
             release()
@@ -680,7 +759,8 @@ class QuranPlaybackService : Service() {
 
     companion object {
         private const val CHANNEL_ID = "sakina_quran_playback_channel"
-        private const val NOTIF_ID = 2010
+        // Dedicated unique ID (3001) — does not collide with Pre-Prayer notification (2010)
+        private const val NOTIF_ID = 3001
 
         const val ACTION_PLAY = "com.example.sakina.QURAN_ACTION_PLAY"
         const val ACTION_TOGGLE = "com.example.sakina.QURAN_ACTION_TOGGLE"
@@ -703,7 +783,7 @@ class QuranPlaybackService : Service() {
         var availableReciters: List<ReciterOption> = QuranNetworkClient.defaultReciters
 
         @Volatile
-        var surahNamesMap: Map<Int, String> = mapOf(1 to "سُورَةُ ٱلْفَاتِحَةِ")
+        var surahNamesMap: Map<Int, String> = OfflineQuranCatalog.surahNamesMap
 
         fun updateRecitersCatalog(reciters: List<ReciterOption>) {
             availableReciters = reciters
@@ -715,9 +795,22 @@ class QuranPlaybackService : Service() {
 
         fun selectReciter(context: Context, reciter: ReciterOption, replayIfActive: Boolean) {
             val current = _state.value
-            _state.update { it.copy(selectedReciter = reciter, errorMessage = null) }
+            val targetSurahNum = if (reciter.hasSurah(current.currentSurahNumber)) {
+                current.currentSurahNumber
+            } else {
+                reciter.availableSurahs?.minOrNull() ?: 1
+            }
+            val targetSurahName = surahNamesMap[targetSurahNum] ?: current.currentSurahName
+            _state.update {
+                it.copy(
+                    selectedReciter = reciter,
+                    currentSurahNumber = targetSurahNum,
+                    currentSurahName = targetSurahName,
+                    errorMessage = null
+                )
+            }
             if (replayIfActive || current.isPlaying || current.isLoading) {
-                playSurah(context, current.currentSurahNumber, current.currentSurahName, reciter.id)
+                playSurah(context, targetSurahNum, targetSurahName, reciter.id)
             }
         }
 
@@ -763,14 +856,10 @@ class QuranPlaybackService : Service() {
             dispatchServiceIntent(context, intent)
         }
 
-        /**
-         * minutes: 0 = Off, -1 = Stop at end of current Surah, >0 = Stop after N minutes.
-         */
         fun setSleepTimer(context: Context, minutes: Int) {
             val cur = _state.value
             val isRunning = cur.isPlaying || cur.isLoading || cur.positionMs > 0L
             if (!isRunning) {
-                // Update desired mode locally without starting an idle foreground service
                 when {
                     minutes == 0 -> _state.update { it.copy(sleepTimerRemainingSec = 0, stopAfterCurrentSurah = false) }
                     minutes < 0 -> _state.update { it.copy(sleepTimerRemainingSec = 0, stopAfterCurrentSurah = true) }
@@ -793,8 +882,17 @@ class QuranPlaybackService : Service() {
                 action = ACTION_STOP
             }
             try {
-                context.applicationContext.startService(intent)
+                context.applicationContext.stopService(intent)
             } catch (_: Exception) {
+            }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isLoading = false,
+                    positionMs = 0L,
+                    sleepTimerRemainingSec = 0,
+                    stopAfterCurrentSurah = false
+                )
             }
         }
 

@@ -29,6 +29,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Protects Kids-mode accounts at the database layer from accessing adult community rooms
+    function isNotKidsAccount() {
+      let profilePath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return !exists(profilePath) || get(profilePath).data.persona != 'KIDS';
+    }
+
     function isValidPrayerStatus(status) {
       return status is string && status in ['NONE', 'ON_TIME', 'LATE', 'MISSED_MAKEUP'];
     }
@@ -50,7 +56,7 @@ service cloud.firestore {
              (!('salawatEnabled' in data) || data.salawatEnabled is bool) &&
              (!('salawatIntervalMinutes' in data) || (data.salawatIntervalMinutes is int && data.salawatIntervalMinutes >= 5 && data.salawatIntervalMinutes <= 240)) &&
              (!('salawatVoiceEnabled' in data) || data.salawatVoiceEnabled is bool) &&
-             (!('salawatPhraseIndex' in data) || (data.salawatPhraseIndex is int && data.salawatPhraseIndex >= 0 && data.salawatPhraseIndex <= 5)) &&
+             (!('salawatPhraseIndex' in data) || (data.salawatPhraseIndex is int && data.salawatPhraseIndex >= 0 && data.salawatPhraseIndex <= 10)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -87,7 +93,7 @@ service cloud.firestore {
              data.room is string && data.room in ['UNIFIED', 'YOUTH', 'GIRL'] &&
              data.content is string && data.content.size() >= 3 && data.content.size() <= 500 &&
              data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
-             data.reportedByUids is list && data.reportedByUids.size() <= 100 &&
+             data.reportedByUids is list && data.reportedByUids.size() <= 200 &&
              (data.reportedByUids.size() == 0 || data.reportedByUids[0] is string) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -98,10 +104,10 @@ service cloud.firestore {
              data.visibility is string && data.visibility == 'COMMUNITY' &&
              data.content is string && data.content.size() >= 3 && data.content.size() <= 400 &&
              data.ameenCount is int && data.ameenCount >= 0 && data.ameenCount <= 1000000 &&
-             data.ameenByUids is list && data.ameenByUids.size() <= 500 &&
+             data.ameenByUids is list && data.ameenByUids.size() <= 2000 &&
              (data.ameenByUids.size() == 0 || data.ameenByUids[0] is string) &&
              data.reportCount is int && data.reportCount >= 0 && data.reportCount <= 1000 &&
-             data.reportedByUids is list && data.reportedByUids.size() <= 100 &&
+             data.reportedByUids is list && data.reportedByUids.size() <= 200 &&
              (data.reportedByUids.size() == 0 || data.reportedByUids[0] is string) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -211,10 +217,10 @@ service cloud.firestore {
 
     // --- 2. UNIFIED ANONYMOUS SUPPORT ROOM ---
     match /supportMessages/{messageId} {
-      allow get: if isSignedIn() && isValidId(messageId) && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
-      allow list: if isSignedIn() && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
+      allow get: if isSignedIn() && isNotKidsAccount() && isValidId(messageId) && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
+      allow list: if isSignedIn() && isNotKidsAccount() && existing().room in ['UNIFIED', 'YOUTH', 'GIRL'];
 
-      allow create: if isSignedIn() && isValidId(messageId) &&
+      allow create: if isSignedIn() && isNotKidsAccount() && isValidId(messageId) &&
                        incoming().authorUid == request.auth.uid &&
                        incoming().reportCount == 0 &&
                        incoming().reportedByUids.size() == 0 &&
@@ -222,16 +228,17 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['authorUid', 'room', 'content', 'reportCount', 'reportedByUids', 'createdAt', 'updatedAt']) &&
                        isValidSupportMessage(incoming());
 
-      allow update: if isSignedIn() && isValidId(messageId) &&
+      allow update: if isSignedIn() && isNotKidsAccount() && isValidId(messageId) &&
                        isValidSupportMessage(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().room == existing().room &&
                        incoming().content == existing().content &&
                        incoming().createdAt == existing().createdAt &&
-                       // Action: Report message (once per user)
+                       // Action: Report message (strict append-only: preserves all existing reporters!)
                        (
                          !(request.auth.uid in existing().reportedByUids) &&
                          request.auth.uid in incoming().reportedByUids &&
+                         incoming().reportedByUids.hasAll(existing().reportedByUids) &&
                          incoming().reportedByUids.size() == existing().reportedByUids.size() + 1 &&
                          incoming().reportCount == existing().reportCount + 1 &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'reportedByUids', 'updatedAt'])
@@ -242,10 +249,10 @@ service cloud.firestore {
 
     // --- 3. COMMUNITY DUA WALL ---
     match /duaRequests/{duaId} {
-      allow get: if isSignedIn() && isValidId(duaId) && existing().visibility == 'COMMUNITY';
-      allow list: if isSignedIn() && existing().visibility == 'COMMUNITY';
+      allow get: if isSignedIn() && isNotKidsAccount() && isValidId(duaId) && existing().visibility == 'COMMUNITY';
+      allow list: if isSignedIn() && isNotKidsAccount() && existing().visibility == 'COMMUNITY';
 
-      allow create: if isSignedIn() && isValidId(duaId) &&
+      allow create: if isSignedIn() && isNotKidsAccount() && isValidId(duaId) &&
                        incoming().authorUid == request.auth.uid &&
                        incoming().ameenCount == 0 &&
                        incoming().ameenByUids.size() == 0 &&
@@ -261,25 +268,27 @@ service cloud.firestore {
                        ]) &&
                        isValidDuaRequest(incoming());
 
-      allow update: if isSignedIn() && isValidId(duaId) &&
+      allow update: if isSignedIn() && isNotKidsAccount() && isValidId(duaId) &&
                        isValidDuaRequest(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().visibility == existing().visibility &&
                        incoming().content == existing().content &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action: Tap Ameen (once per user)
+                         // Action: Tap Ameen (strict append-only: cannot erase prior UIDs)
                          (
                            !(request.auth.uid in existing().ameenByUids) &&
                            request.auth.uid in incoming().ameenByUids &&
+                           incoming().ameenByUids.hasAll(existing().ameenByUids) &&
                            incoming().ameenByUids.size() == existing().ameenByUids.size() + 1 &&
                            incoming().ameenCount == existing().ameenCount + 1 &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['ameenCount', 'ameenByUids', 'updatedAt'])
                          ) ||
-                         // Action: Report Dua (once per user)
+                         // Action: Report Dua (strict append-only: cannot erase prior reporters)
                          (
                            !(request.auth.uid in existing().reportedByUids) &&
                            request.auth.uid in incoming().reportedByUids &&
+                           incoming().reportedByUids.hasAll(existing().reportedByUids) &&
                            incoming().reportedByUids.size() == existing().reportedByUids.size() + 1 &&
                            incoming().reportCount == existing().reportCount + 1 &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['reportCount', 'reportedByUids', 'updatedAt'])

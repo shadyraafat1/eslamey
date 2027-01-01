@@ -1,19 +1,24 @@
 package com.example.data.audio
 
 import android.content.Context
+import com.example.data.content.OfflineQuranCatalog
 import com.example.data.model.SurahDetail
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 object OfflineQuranTextCache {
     private const val DIR_NAME = "offline_quran_text"
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -45,16 +50,19 @@ object OfflineQuranTextCache {
         File(cacheDir(context), "tafsir_${surahNumber}.json")
 
     fun refreshIndex(context: Context) {
-        val files = cacheDir(context).listFiles().orEmpty()
-        val nums = files.mapNotNull { file ->
-            val name = file.name
-            if (name.startsWith("surah_") && name.endsWith(".json") && file.length() > 10L) {
-                name.removePrefix("surah_").removeSuffix(".json").toIntOrNull()
-            } else {
-                null
-            }
-        }.toSet()
-        _cachedSurahNumbers.value = nums
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            val files = cacheDir(appCtx).listFiles().orEmpty()
+            val nums = files.mapNotNull { file ->
+                val name = file.name
+                if (name.startsWith("surah_") && name.endsWith(".json") && file.length() > 10L) {
+                    name.removePrefix("surah_").removeSuffix(".json").toIntOrNull()
+                } else {
+                    null
+                }
+            }.toSet()
+            _cachedSurahNumbers.value = nums
+        }
     }
 
     fun isSurahTextCached(context: Context, surahNumber: Int): Boolean =
@@ -62,12 +70,13 @@ object OfflineQuranTextCache {
 
     suspend fun saveSurah(context: Context, detail: SurahDetail) = withContext(Dispatchers.IO) {
         runCatching {
-            val json = surahAdapter.toJson(detail)
-            val target = surahFile(context, detail.number)
+            val normalized = OfflineQuranCatalog.normalizeSurahDetail(detail)
+            val json = surahAdapter.toJson(normalized)
+            val target = surahFile(context, normalized.number)
             val tmp = File(target.parentFile, "${target.name}.tmp")
             tmp.writeText(json, Charsets.UTF_8)
             tmp.renameTo(target)
-            _cachedSurahNumbers.value = _cachedSurahNumbers.value + detail.number
+            _cachedSurahNumbers.value = _cachedSurahNumbers.value + normalized.number
         }
     }
 
@@ -77,6 +86,7 @@ object OfflineQuranTextCache {
                 val file = surahFile(context, surahNumber)
                 if (!file.exists() || file.length() <= 10L) return@runCatching null
                 surahAdapter.fromJson(file.readText(Charsets.UTF_8))
+                    ?.let { OfflineQuranCatalog.normalizeSurahDetail(it) }
             }.getOrNull()
         }
 

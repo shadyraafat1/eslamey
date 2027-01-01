@@ -28,14 +28,21 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,12 +63,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,16 +85,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.audio.AdhkarAudioPlayer
+import com.example.data.audio.AdhkarAudioState
+import com.example.data.audio.OfflineAudioCache
 import com.example.data.content.AdhkarFavoritesStore
 import com.example.data.content.AdhkarLibrary
 import com.example.data.content.AllahNameItem
 import com.example.data.content.AuthenticContent
 import com.example.data.content.DhikrCategory
 import com.example.data.content.LibraryDhikrItem
-import com.example.data.model.QuranSearchMatch
-import com.example.data.remote.QuranNetworkClient
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.StatusOnTimeGreen
+import kotlinx.coroutines.launch
 
 @Composable
 fun AdhkarScreen(
@@ -102,6 +112,13 @@ fun AdhkarScreen(
 
     LaunchedEffect(Unit) {
         AdhkarFavoritesStore.ensureLoaded(context)
+        OfflineAudioCache.refreshIndex(context)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            AdhkarAudioPlayer.stop()
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -179,6 +196,11 @@ private fun AdhkarLibraryView(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    val audioState by AdhkarAudioPlayer.state.collectAsStateWithLifecycle()
+    val downloadedKeys by OfflineAudioCache.downloadedKeys.collectAsStateWithLifecycle()
+    val downloadingKeys by OfflineAudioCache.downloadingKeys.collectAsStateWithLifecycle()
 
     var selectedCategory by remember { mutableStateOf(DhikrCategory.MORNING) }
     var searchQuery by remember { mutableStateOf("") }
@@ -205,7 +227,10 @@ private fun AdhkarLibraryView(
         }
     }
 
-    val completedInCategory = categoryBaseItems.count { (counts[it.id] ?: 0) >= it.targetCount }
+    val completedInCategory = categoryBaseItems.count { item ->
+        val c = counts[item.id] ?: 0
+        if (item.isCountEstablished) c >= item.targetCount else c >= 1
+    }
     val progressFraction = if (categoryBaseItems.isEmpty()) 0f
     else completedInCategory.toFloat() / categoryBaseItems.size.toFloat()
 
@@ -214,6 +239,70 @@ private fun AdhkarLibraryView(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Active Audio Player / Error Banner
+        if (audioState.playingId != null || audioState.errorMessage != null) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (audioState.errorMessage != null) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = if (audioState.errorMessage != null) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            }
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = audioState.errorMessage ?: (audioState.playingTitle ?: "جاري التشغيل..."),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (audioState.errorMessage != null) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                            )
+                            if (audioState.errorMessage == null) {
+                                Text(
+                                    text = buildString {
+                                        append(audioState.playingReciterAr ?: "صوت بشري حقيقي")
+                                        if (audioState.isLoading) append(" • جاري التحميل...")
+                                        else if (audioState.isPlayingOffline) append(" • يعمل أوفلاين ✓")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        IconButton(onClick = { AdhkarAudioPlayer.stop() }) {
+                            Icon(
+                                imageVector = if (audioState.errorMessage != null) Icons.Rounded.Close else Icons.Rounded.Stop,
+                                contentDescription = "إيقاف الصوت"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Search Bar
         item {
             OutlinedTextField(
@@ -241,7 +330,7 @@ private fun AdhkarLibraryView(
         // Category Chips with Item Counts
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(DhikrCategory.entries) { category ->
+                items(DhikrCategory.entries, key = { it.id }) { category ->
                     val count = when (category) {
                         DhikrCategory.ALL -> AdhkarLibrary.allAdhkar.size
                         DhikrCategory.FAVORITES -> favoriteIds.size
@@ -262,9 +351,17 @@ private fun AdhkarLibraryView(
             }
         }
 
-        // Category Progress Summary Card
+        // Category Progress Summary Card + Full Chapter Real Human Audio
         if (searchQuery.isBlank() && categoryBaseItems.isNotEmpty()) {
             item {
+                val chapterUrl = selectedCategory.chapterAudioUrl
+                val chapterId = "chapter_${selectedCategory.id}"
+                val chapterKey = OfflineAudioCache.adhkarKey(chapterId)
+                val isChapterPlaying = audioState.playingId == chapterId && !audioState.isLoading
+                val isChapterLoading = audioState.playingId == chapterId && audioState.isLoading
+                val isChapterCached = chapterKey in downloadedKeys
+                val isChapterDownloading = chapterKey in downloadingKeys
+
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(
@@ -320,6 +417,85 @@ private fun AdhkarLibraryView(
                                 .height(6.dp)
                                 .clip(RoundedCornerShape(50))
                         )
+                        if (chapterUrl != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        AdhkarAudioPlayer.togglePlay(
+                                            context = context,
+                                            id = chapterId,
+                                            title = "${selectedCategory.labelAr} كاملة",
+                                            audioUrl = chapterUrl,
+                                            reciterAr = "الشيخ حمد الدريهم — حصن المسلم"
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("dhikr_chapter_play_${selectedCategory.id}")
+                                ) {
+                                    when {
+                                        isChapterLoading -> CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        isChapterPlaying -> Icon(
+                                            imageVector = Icons.Rounded.Stop,
+                                            contentDescription = "إيقاف",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        else -> Icon(
+                                            imageVector = Icons.Rounded.VolumeUp,
+                                            contentDescription = "استماع للباب كاملاً",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isChapterPlaying) "إيقاف التلاوة" else "استمع للباب كاملاً بصوت حقيقي",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (!isChapterDownloading && !isChapterCached) {
+                                            scope.launch {
+                                                val ok = OfflineAudioCache.downloadAdhkarAudio(context, chapterId, chapterUrl)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "تم حفظ صوت ${selectedCategory.labelAr} للعمل بدون إنترنت"
+                                                    else "تعذر التحميل، تحقق من اتصال الإنترنت",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("dhikr_chapter_download_${selectedCategory.id}")
+                                ) {
+                                    when {
+                                        isChapterDownloading -> CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        isChapterCached -> Icon(
+                                            imageVector = Icons.Rounded.DownloadDone,
+                                            contentDescription = "محفوظ أوفلاين",
+                                            tint = StatusOnTimeGreen
+                                        )
+                                        else -> Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = "حفظ صوت الباب أوفلاين"
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -370,6 +546,7 @@ private fun AdhkarLibraryView(
             }
         } else {
             items(filteredItems, key = { it.id }) { dhikr ->
+                val audioKey = OfflineAudioCache.adhkarKey(dhikr.id)
                 LibraryDhikrCard(
                     dhikr = dhikr,
                     currentCount = counts[dhikr.id] ?: 0,
@@ -377,9 +554,41 @@ private fun AdhkarLibraryView(
                     showCategoryTag = selectedCategory == DhikrCategory.ALL ||
                         selectedCategory == DhikrCategory.FAVORITES ||
                         searchQuery.isNotBlank(),
+                    audioState = audioState,
+                    isAudioCached = audioKey in downloadedKeys,
+                    isAudioDownloading = audioKey in downloadingKeys,
+                    onToggleAudio = {
+                        dhikr.audioUrl?.let { url ->
+                            AdhkarAudioPlayer.togglePlay(
+                                context = context,
+                                id = dhikr.id,
+                                title = dhikr.title,
+                                audioUrl = url,
+                                reciterAr = dhikr.audioReciterAr
+                            )
+                        }
+                    },
+                    onDownloadAudio = {
+                        dhikr.audioUrl?.let { url ->
+                            scope.launch {
+                                val ok = OfflineAudioCache.downloadAdhkarAudio(context, dhikr.id, url)
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "تم حفظ صوت «${dhikr.title}» أوفلاين"
+                                    else "تعذر تحميل الصوت حالياً",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    },
                     onTapIncrement = {
                         val current = counts[dhikr.id] ?: 0
-                        if (current < dhikr.targetCount) {
+                        if (!dhikr.isCountEstablished) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val next = current + 1
+                            onSetCount(dhikr.id, next)
+                            if (current == 0) onDhikrCompleted()
+                        } else if (current < dhikr.targetCount) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = current + 1
                             onSetCount(dhikr.id, next)
@@ -391,12 +600,12 @@ private fun AdhkarLibraryView(
                     onResetSingle = { onSetCount(dhikr.id, 0) },
                     onToggleFavorite = { onToggleFavorite(dhikr.id) },
                     onCopy = {
-                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.source})"
+                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.fullReferenceAr})"
                         clipboard.setText(AnnotatedString(shareText))
                         Toast.makeText(context, "تم نسخ الذكر بنجاح", Toast.LENGTH_SHORT).show()
                     },
                     onShare = {
-                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.source})\n— من تطبيق سكينة"
+                        val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.fullReferenceAr})\n— من تطبيق سكينة"
                         val sendIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, shareText)
@@ -415,13 +624,20 @@ private fun LibraryDhikrCard(
     currentCount: Int,
     isFavorite: Boolean,
     showCategoryTag: Boolean,
+    audioState: AdhkarAudioState,
+    isAudioCached: Boolean,
+    isAudioDownloading: Boolean,
+    onToggleAudio: () -> Unit,
+    onDownloadAudio: () -> Unit,
     onTapIncrement: () -> Unit,
     onResetSingle: () -> Unit,
     onToggleFavorite: () -> Unit,
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
-    val completed = currentCount >= dhikr.targetCount
+    val completed = if (dhikr.isCountEstablished) currentCount >= dhikr.targetCount else currentCount >= 1
+    val isPlayingThis = audioState.playingId == dhikr.id && !audioState.isLoading
+    val isLoadingThis = audioState.playingId == dhikr.id && audioState.isLoading
 
     Card(
         onClick = onTapIncrement,
@@ -431,7 +647,9 @@ private fun LibraryDhikrCard(
         ),
         border = BorderStroke(
             1.dp,
-            if (completed) StatusOnTimeGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            if (isPlayingThis) MaterialTheme.colorScheme.secondary
+            else if (completed) StatusOnTimeGreen.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -479,7 +697,11 @@ private fun LibraryDhikrCard(
                             Spacer(Modifier.width(4.dp))
                         }
                         Text(
-                            text = "$currentCount / ${dhikr.targetCount}",
+                            text = if (dhikr.isCountEstablished) {
+                                "$currentCount / ${dhikr.targetCount}"
+                            } else {
+                                if (currentCount == 0) "عداد مفتوح" else "$currentCount ×"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = if (completed) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -496,10 +718,115 @@ private fun LibraryDhikrCard(
             )
 
             Text(
-                text = "${dhikr.benefit} (${dhikr.source})",
+                text = dhikr.benefit,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            // Verified Source & Grading Pill
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = dhikr.fullReferenceAr,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            // Real Human Voice Row
+            if (dhikr.audioUrl != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isPlayingThis) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            IconButton(
+                                onClick = onToggleAudio,
+                                modifier = Modifier.testTag("dhikr_play_${dhikr.id}")
+                            ) {
+                                when {
+                                    isLoadingThis -> CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    isPlayingThis -> Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = "إيقاف صوت ${dhikr.title}",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                    else -> Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "استماع بصوت حقيقي لـ ${dhikr.title}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isPlayingThis) "جاري الاستماع..." else "استمع بصوت حقيقي",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isAudioCached) {
+                                        "${dhikr.audioReciterAr} • محفوظ أوفلاين ✓"
+                                    } else {
+                                        dhikr.audioReciterAr
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (!isAudioDownloading && !isAudioCached) onDownloadAudio()
+                            },
+                            modifier = Modifier.testTag("dhikr_download_${dhikr.id}")
+                        ) {
+                            when {
+                                isAudioDownloading -> CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                isAudioCached -> Icon(
+                                    imageVector = Icons.Rounded.DownloadDone,
+                                    contentDescription = "محفوظ أوفلاين",
+                                    tint = StatusOnTimeGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                else -> Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "حفظ صوت الذكر بدون إنترنت",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -507,7 +834,11 @@ private fun LibraryDhikrCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (completed) "تقبّل الله منك ✓" else "اضغط على البطاقة للعدّ",
+                    text = when {
+                        !dhikr.isCountEstablished -> "عدد مفتوح — اضغط للتكرار كيفما شئت"
+                        completed -> "تقبّل الله منك ✓"
+                        else -> "اضغط على البطاقة للعدّ"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (completed) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                 )
@@ -605,7 +936,7 @@ private fun NamesOfAllahView() {
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "اضغط على أي اسم لعرض معناه وكل الآيات القرآنية التي ذُكر فيها",
+                        text = "السرد المشهور عن الوليد بن مسلم عند الترمذي • اضغط على أي اسم لعرض درجته ومعناه وشواهده القرآنية بالتشكيل الكامل",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center
@@ -713,24 +1044,6 @@ private fun AllahNameVersesBottomSheet(
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var isLoading by remember(nameItem.number) { mutableStateOf(true) }
-    var matches by remember(nameItem.number) { mutableStateOf<List<QuranSearchMatch>>(emptyList()) }
-    var errorMsg by remember(nameItem.number) { mutableStateOf<String?>(null) }
-    var retryTick by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(nameItem.number, retryTick) {
-        isLoading = true
-        errorMsg = null
-        try {
-            val (_, list) = QuranNetworkClient.searchAllahNameVerses(nameItem.nameAr)
-            matches = list
-        } catch (_: Exception) {
-            errorMsg = "تعذر جلب الآيات الآن. تأكد من اتصالك بالإنترنت وحاول مجدداً."
-        } finally {
-            isLoading = false
-        }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -754,7 +1067,7 @@ private fun AllahNameVersesBottomSheet(
                         color = MaterialTheme.colorScheme.secondaryContainer
                     ) {
                         Text(
-                            text = "الاسم رقم ${nameItem.number} من 99",
+                            text = "الاسم رقم ${nameItem.number} من السرد المشهور (99)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -768,6 +1081,40 @@ private fun AllahNameVersesBottomSheet(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
+
+                    // Scholarly Verification Badge
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (nameItem.isEstablishedInQuranOrSahih) {
+                            StatusOnTimeGreen.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (nameItem.isEstablishedInQuranOrSahih) Icons.Rounded.Verified else Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = if (nameItem.isEstablishedInQuranOrSahih) StatusOnTimeGreen else MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (nameItem.isEstablishedInQuranOrSahih) {
+                                    "ثابت في القرآن الكريم أو السنة الصحيحة"
+                                } else {
+                                    "ورد في سرد الوليد بن مسلم — يُرجى قراءة التنبيه العلمي"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (nameItem.isEstablishedInQuranOrSahih) StatusOnTimeGreen else MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -775,7 +1122,7 @@ private fun AllahNameVersesBottomSheet(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
                                 text = "المعنى والتدبّر",
@@ -788,11 +1135,27 @@ private fun AllahNameVersesBottomSheet(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-                            Text(
-                                text = "ادعُ الله بهذا الاسم: «يا ${nameItem.nameAr}» بقلب موقن — ﴿وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا﴾",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
+                            nameItem.vocativeFormAr?.let { vocative ->
+                                Text(
+                                    text = "ادعُ الله بهذا الاسم: «$vocative» بقلب موقن — ﴿وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا﴾ (الأعراف: ١٨٠)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            nameItem.scholarlyNoteAr?.let { note ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "تنبيه علمي: $note",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -804,17 +1167,17 @@ private fun AllahNameVersesBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "الآيات القرآنية التي ذُكر فيها الاسم",
+                            text = "الشواهد القرآنية الموثّقة بالتشكيل",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
-                        if (!isLoading && matches.isNotEmpty()) {
+                        if (nameItem.verifiedVerses.isNotEmpty()) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primary
                             ) {
                                 Text(
-                                    text = "${matches.size} آية",
+                                    text = "${nameItem.verifiedVerses.size} شاهد",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -825,132 +1188,84 @@ private fun AllahNameVersesBottomSheet(
                 }
             }
 
-            when {
-                isLoading -> {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 28.dp),
-                            contentAlignment = Alignment.Center
+            if (nameItem.verifiedVerses.isEmpty()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = nameItem.scholarlyNoteAr
+                                ?: "هذا الاسم ثبت في السنة النبوية أو ورد معناه في نصوص الشرع بصيغة الفعل أو الصفة؛ وليس له نص مفرد بهذا اللفظ في القرآن.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            } else {
+                items(nameItem.verifiedVerses, key = { "${it.surahRef}_${it.text.hashCode()}" }) { verse ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                CircularProgressIndicator()
                                 Text(
-                                    text = "جاري البحث في القرآن الكريم عن اسم ${nameItem.nameAr}...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = verse.surahRef,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                            }
-                        }
-                    }
-                }
-
-                errorMsg != null -> {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.WifiOff, contentDescription = null)
-                                Text(errorMsg.orEmpty(), textAlign = TextAlign.Center)
-                                Button(onClick = { retryTick++ }, modifier = Modifier.height(48.dp)) {
-                                    Text("إعادة المحاولة")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                matches.isEmpty() -> {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "هذا الاسم ثابت من السنة النبوية أو ورد بصيغة فعل/صفة مشتقة في القرآن الكريم؛ ومعناه: ${nameItem.meaningAr}. تأكد من اتصالك بالإنترنت لإظهار البحث المباشر.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                else -> {
-                    items(matches, key = { it.number }) { verse ->
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${verse.surah.name} • الآية ${verse.numberInSurah}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Row {
-                                        IconButton(
-                                            onClick = {
-                                                val txt = "﴿${verse.text}﴾\n[${verse.surah.name} — الآية ${verse.numberInSurah}]"
-                                                clipboard.setText(AnnotatedString(txt))
-                                                Toast.makeText(context, "تم نسخ الآية", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.ContentCopy,
-                                                contentDescription = "نسخ الآية",
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            val txt = "${verse.text}\n[${verse.surahRef}]"
+                                            clipboard.setText(AnnotatedString(txt))
+                                            Toast.makeText(context, "تم نسخ الآية", Toast.LENGTH_SHORT).show()
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                val txt = "اسم الله ${nameItem.nameAr}: ${nameItem.meaningAr}\n\n﴿${verse.text}﴾\n[${verse.surah.name} — الآية ${verse.numberInSurah}]\n— من تطبيق سكينة"
-                                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_TEXT, txt)
-                                                }
-                                                context.startActivity(Intent.createChooser(intent, "مشاركة الآية"))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "نسخ الآية",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val txt = "اسم الله ${nameItem.nameAr}: ${nameItem.meaningAr}\n\n${verse.text}\n[${verse.surahRef}]\n— من تطبيق سكينة"
+                                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, txt)
                                             }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Share,
-                                                contentDescription = "مشاركة الآية",
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            context.startActivity(Intent.createChooser(intent, "مشاركة الآية"))
                                         }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Share,
+                                            contentDescription = "مشاركة الآية",
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
-                                Text(
-                                    text = "﴿${verse.text}﴾",
-                                    fontFamily = AmiriFontFamily,
-                                    fontSize = 21.sp,
-                                    lineHeight = 36.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
                             }
+                            Text(
+                                text = verse.text,
+                                fontFamily = AmiriFontFamily,
+                                fontSize = 21.sp,
+                                lineHeight = 36.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -979,7 +1294,7 @@ private fun ElectronicTasbihView(
     ) {
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(AuthenticContent.tasbihPhrases.indices.toList()) { idx ->
+                items(AuthenticContent.tasbihPhrases.indices.toList(), key = { it }) { idx ->
                     val title = AuthenticContent.tasbihPhrases[idx].first
                     FilterChip(
                         selected = phraseIndex == idx,

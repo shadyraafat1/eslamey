@@ -2,9 +2,15 @@ package com.example.notifications
 
 import android.content.Context
 import com.example.data.remote.AlAdhanTimings
+import com.example.data.remote.PrayerTimesClient
+import com.example.location.AsrMadhab
+import com.example.location.LocationQiblaHelper
+import com.example.location.OfflinePrayerCalculator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Calendar
+import java.util.TimeZone
 
 data class SmartRemindersConfig(
     val prePrayerEnabled: Boolean = true,
@@ -23,13 +29,17 @@ data class SavedBootScheduleState(
     val salawatVoiceEnabled: Boolean,
     val salawatPhraseIndex: Int,
     val timings: AlAdhanTimings,
+    val timeZoneId: String,
+    val latitude: Double,
+    val longitude: Double,
+    val calculationMethod: Int,
+    val asrMadhab: AsrMadhab,
     val smartConfig: SmartRemindersConfig
 )
 
 /**
- * Persists Smart Sunnah reminder toggles and last active alarm configuration
- * in device SharedPreferences so SakinaBootReceiver can reschedule all alarms
- * immediately after device reboot without waiting for Firestore.
+ * Persists Smart Sunnah reminder toggles and active alarm/location metadata in SharedPreferences
+ * so alarms recalculate fresh exact daily timings offline even when the app stays closed for months.
  */
 object SmartRemindersStore {
     private const val PREFS_NAME = "sakina_smart_reminders"
@@ -47,6 +57,8 @@ object SmartRemindersStore {
     private const val KEY_SALAWAT_VOICE = "boot_salawat_voice"
     private const val KEY_SALAWAT_INDEX = "boot_salawat_index"
 
+    private const val KEY_CITY_ID = "boot_city_id"
+    private const val KEY_TZ_ID = "boot_tz_id"
     private const val KEY_FAJR = "boot_fajr"
     private const val KEY_DHUHR = "boot_dhuhr"
     private const val KEY_ASR = "boot_asr"
@@ -93,7 +105,9 @@ object SmartRemindersStore {
         salawatIntervalMinutes: Int,
         salawatVoiceEnabled: Boolean,
         salawatPhraseIndex: Int,
-        timings: AlAdhanTimings?
+        timings: AlAdhanTimings?,
+        cityId: String? = null,
+        timeZoneId: String? = null
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
@@ -103,6 +117,12 @@ object SmartRemindersStore {
             .putInt(KEY_SALAWAT_INTERVAL, salawatIntervalMinutes)
             .putBoolean(KEY_SALAWAT_VOICE, salawatVoiceEnabled)
             .putInt(KEY_SALAWAT_INDEX, salawatPhraseIndex)
+        if (!cityId.isNullOrBlank()) {
+            editor.putString(KEY_CITY_ID, cityId)
+        }
+        if (!timeZoneId.isNullOrBlank()) {
+            editor.putString(KEY_TZ_ID, timeZoneId)
+        }
         if (timings != null) {
             editor
                 .putString(KEY_FAJR, timings.fajr)
@@ -114,15 +134,41 @@ object SmartRemindersStore {
         editor.apply()
     }
 
+    /**
+     * Loads the saved alarm settings and dynamically recomputes TODAY's exact astronomical
+     * prayer timings offline for the active location/city, calculation method, and Asr madhab.
+     */
     fun loadBootSnapshot(context: Context): SavedBootScheduleState {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val timings = AlAdhanTimings(
-            fajr = prefs.getString(KEY_FAJR, "05:00") ?: "05:00",
-            dhuhr = prefs.getString(KEY_DHUHR, "12:00") ?: "12:00",
-            asr = prefs.getString(KEY_ASR, "15:15") ?: "15:15",
-            maghrib = prefs.getString(KEY_MAGHRIB, "17:45") ?: "17:45",
-            isha = prefs.getString(KEY_ISHA, "19:10") ?: "19:10"
-        )
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        val savedGps = if (!LocationQiblaHelper.isManualCityPreferred(appCtx)) {
+            LocationQiblaHelper.loadSavedLocation(appCtx)
+        } else null
+
+        val city = PrayerTimesClient.cityById(prefs.getString(KEY_CITY_ID, "cairo"))
+        val lat = savedGps?.latitude ?: city.latitude
+        val lng = savedGps?.longitude ?: city.longitude
+        val defaultMethod = savedGps?.calculationMethod ?: city.method
+        val effectiveMethod = LocationQiblaHelper.loadCustomCalculationMethod(appCtx) ?: defaultMethod
+        val madhab = LocationQiblaHelper.loadAsrMadhab(appCtx)
+        val tzId = if (savedGps != null) {
+            TimeZone.getDefault().id
+        } else {
+            prefs.getString(KEY_TZ_ID, city.timeZoneId) ?: city.timeZoneId
+        }
+        val tz = TimeZone.getTimeZone(tzId)
+
+        // Fresh astronomical timings computed for TODAY — prevents prayer-time drift offline!
+        val computedToday = OfflinePrayerCalculator.computeOfflineData(
+            latitude = lat,
+            longitude = lng,
+            timeZone = tz,
+            methodId = effectiveMethod,
+            madhab = madhab,
+            date = Calendar.getInstance(tz)
+        ).timings
+
         return SavedBootScheduleState(
             adhanEnabled = prefs.getBoolean(KEY_ADHAN_ENABLED, false),
             muezzinId = prefs.getString(KEY_MUEZZIN_ID, "alafasy") ?: "alafasy",
@@ -130,8 +176,19 @@ object SmartRemindersStore {
             salawatIntervalMinutes = prefs.getInt(KEY_SALAWAT_INTERVAL, 30),
             salawatVoiceEnabled = prefs.getBoolean(KEY_SALAWAT_VOICE, true),
             salawatPhraseIndex = prefs.getInt(KEY_SALAWAT_INDEX, 0),
-            timings = timings,
-            smartConfig = loadConfig(context)
+            timings = computedToday,
+            timeZoneId = tzId,
+            latitude = lat,
+            longitude = lng,
+            calculationMethod = effectiveMethod,
+            asrMadhab = madhab,
+            smartConfig = loadConfig(appCtx)
         )
+    }
+
+    fun clearAll(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        _config.value = SmartRemindersConfig()
     }
 }

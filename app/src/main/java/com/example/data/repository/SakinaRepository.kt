@@ -121,6 +121,103 @@ class SakinaRepository(
         }
     }
 
+    /**
+     * Atomically increments a numeric counter on the user's profile via Firestore transaction
+     * so rapid taps (e.g. Tasbih) never drop counts or overwrite each other.
+     */
+    suspend fun incrementProfileCounter(
+        userId: String,
+        field: String,
+        delta: Long,
+        maxCap: Long
+    ): Result<Unit> {
+        if (delta <= 0L) return Result.success(Unit)
+        val docPath = "users/$userId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId) { "Refusing cross-user counter increment." }
+            val ref = db.collection("users").document(uid)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val current = snap.getLong(field) ?: 0L
+                val updated = (current + delta).coerceIn(0L, maxCap)
+                tx.update(
+                    ref,
+                    mapOf(
+                        field to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Permanently deletes all cloud data owned by the user (prayers, moods, habitPlans,
+     * own community posts, profile document) and deletes their Firebase Auth account.
+     */
+    suspend fun deleteUserAccountAndData(userId: String): Result<Unit> {
+        val docPath = "users/$userId"
+        return try {
+            val user = auth.currentUser
+                ?: throw IllegalStateException("No authenticated user to delete.")
+            check(user.uid == userId) { "Refusing cross-user account deletion." }
+
+            val userRef = db.collection("users").document(userId)
+
+            // Delete subcollections in batches
+            for (sub in listOf("prayers", "moods", "habitPlans")) {
+                val docs = userRef.collection(sub).get().await().documents
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+
+            // Best-effort delete user's own support messages and dua requests
+            runCatching {
+                val ownMsgs = db.collection("supportMessages")
+                    .whereEqualTo("authorUid", userId)
+                    .get().await().documents
+                ownMsgs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            runCatching {
+                val ownDuas = db.collection("duaRequests")
+                    .whereEqualTo("authorUid", userId)
+                    .get().await().documents
+                ownDuas.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+
+            // Delete root profile document
+            userRef.delete().await()
+
+            // Delete Firebase Authentication user account
+            user.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // --- 2. DAILY PRAYER LOGS ---
 
     fun observePrayerLog(userId: String, dateKey: String): Flow<DailyPrayerLog> =
@@ -145,6 +242,7 @@ class SakinaRepository(
     fun observeRecentPrayerLogs(userId: String): Flow<List<DailyPrayerLog>> =
         db.collection("users").document(userId)
             .collection("prayers")
+            .limit(60)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -168,27 +266,30 @@ class SakinaRepository(
             val uid = requireUserId()
             check(uid == userId) { "Refusing cross-user prayer update." }
             val ref = db.collection("users").document(uid).collection("prayers").document(dateKey)
-            val snap = ref.get().await()
-            if (snap.exists()) {
-                ref.update(
-                    mapOf(
-                        prayer.fieldKey to status.name,
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (snap.exists()) {
+                    tx.update(
+                        ref,
+                        mapOf(
+                            prayer.fieldKey to status.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val initial = mutableMapOf<String, Any>(
+                        "fajr" to PrayerStatus.NONE.name,
+                        "dhuhr" to PrayerStatus.NONE.name,
+                        "asr" to PrayerStatus.NONE.name,
+                        "maghrib" to PrayerStatus.NONE.name,
+                        "isha" to PrayerStatus.NONE.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
-            } else {
-                val initial = mutableMapOf<String, Any>(
-                    "fajr" to PrayerStatus.NONE.name,
-                    "dhuhr" to PrayerStatus.NONE.name,
-                    "asr" to PrayerStatus.NONE.name,
-                    "maghrib" to PrayerStatus.NONE.name,
-                    "isha" to PrayerStatus.NONE.name,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                initial[prayer.fieldKey] = status.name
-                ref.set(initial).await()
-            }
+                    initial[prayer.fieldKey] = status.name
+                    tx.set(ref, initial)
+                }
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -203,6 +304,7 @@ class SakinaRepository(
     fun observeMoodCheckIns(userId: String): Flow<List<MoodCheckIn>> =
         db.collection("users").document(userId)
             .collection("moods")
+            .limit(60)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -241,6 +343,7 @@ class SakinaRepository(
     fun observeHabitPlans(userId: String): Flow<List<HabitPlan>> =
         db.collection("users").document(userId)
             .collection("habitPlans")
+            .limit(30)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -316,14 +419,19 @@ class SakinaRepository(
             val uid = requireUserId()
             check(uid == userId) { "Refusing cross-user rescue update." }
             require(plan.id.isNotBlank()) { "Plan ID must not be blank." }
-            db.collection("users").document(uid)
-                .collection("habitPlans").document(plan.id)
-                .update(
+            val ref = db.collection("users").document(uid).collection("habitPlans").document(plan.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                val cur = snap.getLong("rescueCount") ?: 0L
+                tx.update(
+                    ref,
                     mapOf(
-                        "rescueCount" to (plan.rescueCount + 1L).coerceAtMost(10000L),
+                        "rescueCount" to (cur + 1L).coerceAtMost(10000L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -350,11 +458,12 @@ class SakinaRepository(
         }
     }
 
-    // --- 5. SEGREGATED ANONYMOUS SUPPORT ROOMS ---
+    // --- 5. UNIFIED ANONYMOUS SUPPORT ROOM (BOUNDED QUERIES + TRANSACTIONS) ---
 
     fun observeSupportMessages(@Suppress("UNUSED_PARAMETER") room: SupportRoom = SupportRoom.UNIFIED): Flow<List<SupportMessage>> =
         db.collection("supportMessages")
             .whereIn("room", listOf(SupportRoom.UNIFIED.name, SupportRoom.YOUTH.name, SupportRoom.GIRL.name))
+            .limit(60)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -402,18 +511,23 @@ class SakinaRepository(
         val docPath = "supportMessages/${message.id}"
         return try {
             val uid = requireUserId()
-            if (message.reportedByUids.contains(uid)) {
-                return Result.success(Unit)
-            }
-            val updatedReporters = (message.reportedByUids + uid).distinct()
-            db.collection("supportMessages").document(message.id)
-                .update(
+            val ref = db.collection("supportMessages").document(message.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                @Suppress("UNCHECKED_CAST")
+                val existingReporters = (snap.get("reportedByUids") as? List<String>).orEmpty()
+                if (uid in existingReporters) return@runTransaction
+                val curCount = snap.getLong("reportCount") ?: existingReporters.size.toLong()
+                tx.update(
+                    ref,
                     mapOf(
-                        "reportCount" to (message.reportCount + 1L),
-                        "reportedByUids" to updatedReporters,
+                        "reportCount" to (curCount + 1L),
+                        "reportedByUids" to (existingReporters + uid),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -437,11 +551,12 @@ class SakinaRepository(
         }
     }
 
-    // --- 6. COMMUNITY DUA WALL ---
+    // --- 6. COMMUNITY DUA WALL (BOUNDED QUERIES + TRANSACTIONS) ---
 
     fun observeDuaRequests(): Flow<List<DuaRequest>> =
         db.collection("duaRequests")
             .whereEqualTo("visibility", "COMMUNITY")
+            .limit(60)
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
@@ -491,18 +606,23 @@ class SakinaRepository(
         val docPath = "duaRequests/${dua.id}"
         return try {
             val uid = requireUserId()
-            if (dua.ameenByUids.contains(uid)) {
-                return Result.success(Unit)
-            }
-            val updatedUids = (dua.ameenByUids + uid).distinct()
-            db.collection("duaRequests").document(dua.id)
-                .update(
+            val ref = db.collection("duaRequests").document(dua.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                @Suppress("UNCHECKED_CAST")
+                val existingUids = (snap.get("ameenByUids") as? List<String>).orEmpty()
+                if (uid in existingUids) return@runTransaction
+                val curCount = snap.getLong("ameenCount") ?: existingUids.size.toLong()
+                tx.update(
+                    ref,
                     mapOf(
-                        "ameenCount" to (dua.ameenCount + 1L),
-                        "ameenByUids" to updatedUids,
+                        "ameenCount" to (curCount + 1L),
+                        "ameenByUids" to (existingUids + uid),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -516,18 +636,23 @@ class SakinaRepository(
         val docPath = "duaRequests/${dua.id}"
         return try {
             val uid = requireUserId()
-            if (dua.reportedByUids.contains(uid)) {
-                return Result.success(Unit)
-            }
-            val updatedReporters = (dua.reportedByUids + uid).distinct()
-            db.collection("duaRequests").document(dua.id)
-                .update(
+            val ref = db.collection("duaRequests").document(dua.id)
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (!snap.exists()) return@runTransaction
+                @Suppress("UNCHECKED_CAST")
+                val existingReporters = (snap.get("reportedByUids") as? List<String>).orEmpty()
+                if (uid in existingReporters) return@runTransaction
+                val curCount = snap.getLong("reportCount") ?: existingReporters.size.toLong()
+                tx.update(
+                    ref,
                     mapOf(
-                        "reportCount" to (dua.reportCount + 1L),
-                        "reportedByUids" to updatedReporters,
+                        "reportCount" to (curCount + 1L),
+                        "reportedByUids" to (existingReporters + uid),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

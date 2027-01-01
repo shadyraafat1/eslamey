@@ -86,6 +86,11 @@ fun WhyWePrayScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
+                        Text(
+                            text = "(سورة طه • الآية ١٤)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                        )
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "الصلاة ليست عبئاً يُلقى على كاهلك، بل هي الملاذ الذي ترتاح فيه النفس وتُشحن فيه الروح خمس مرات كل يوم.",
@@ -96,7 +101,7 @@ fun WhyWePrayScreen(
                 }
             }
 
-            items(AuthenticContent.whyWePrayArticles) { article ->
+            items(AuthenticContent.whyWePrayArticles, key = { it.title }) { article ->
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

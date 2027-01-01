@@ -215,7 +215,7 @@ fun WidgetThemesScreen(
 
                     // Widget Style Selector (Full / Compact / Daily Ayah)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(WidgetPreviewType.entries) { type ->
+                        items(WidgetPreviewType.entries, key = { it.id }) { type ->
                             FilterChip(
                                 selected = type == selectedWidgetType,
                                 onClick = { selectedWidgetType = type },
@@ -242,7 +242,7 @@ fun WidgetThemesScreen(
                     )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(PreviewWallpapers) { wp ->
+                        items(PreviewWallpapers, key = { it.id }) { wp ->
                             FilterChip(
                                 selected = wp.id == selectedWallpaper.id,
                                 onClick = { selectedWallpaper = wp },
@@ -311,7 +311,7 @@ fun WidgetThemesScreen(
                 }
             }
 
-            items(SakinaWidgetTheme.entries) { theme ->
+            items(SakinaWidgetTheme.entries, key = { it.id }) { theme ->
                 val isSelected = widgetSnapshot.theme == theme
                 WidgetThemeOptionCard(
                     theme = theme,
@@ -349,7 +349,7 @@ fun WidgetThemesScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "كثافة الزجاج (الشفافية)",
+                                    text = "معاينة كثافة الزجاج",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -366,6 +366,11 @@ fun WidgetThemesScreen(
                                 },
                                 valueRange = 45f..100f,
                                 modifier = Modifier.testTag("widget_opacity_slider")
+                            )
+                            Text(
+                                text = "تؤثر هذه الدرجة على المعاينة أعلاه؛ بينما تحدد الشفافية الفعلية لويدجت الشاشة الرئيسية درجة الثيم المختار.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 

@@ -24,13 +24,18 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DinnerDining
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -43,10 +48,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.audio.AdhkarAudioPlayer
+import com.example.data.audio.OfflineAudioCache
 import com.example.data.content.RamadanHub
 import com.example.data.content.RamadanPrefsStore
 import com.example.data.remote.AlAdhanTimings
@@ -69,6 +79,7 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.StatusOnTimeGreen
 import com.example.viewmodel.PrayerAdhanViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,14 +92,23 @@ fun RamadanScreen(
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var completedChecklist by remember { mutableStateOf(RamadanPrefsStore.loadCompletedChecklist(context)) }
     var completedJuz by remember { mutableStateOf(RamadanPrefsStore.loadCompletedJuz(context)) }
     var hijriOffsetDays by remember { mutableIntStateOf(RamadanPrefsStore.loadHijriOffset(context)) }
     val smartConfig by SmartRemindersStore.config.collectAsStateWithLifecycle()
+    val audioState by AdhkarAudioPlayer.state.collectAsStateWithLifecycle()
+    val downloadedKeys by OfflineAudioCache.downloadedKeys.collectAsStateWithLifecycle()
+    val downloadingKeys by OfflineAudioCache.downloadingKeys.collectAsStateWithLifecycle()
 
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    LaunchedEffect(Unit) {
         SmartRemindersStore.loadConfig(context)
+        OfflineAudioCache.refreshIndex(context)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { AdhkarAudioPlayer.stop() }
     }
 
     Scaffold(
@@ -187,6 +207,11 @@ fun RamadanScreen(
                                 )
                             }
                         }
+                        Text(
+                            text = "يعتمد التطبيق تقويم أم القرى؛ وتثبت بداية الشهر الشرعية برؤية الهلال في بلدك.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -320,9 +345,9 @@ fun RamadanScreen(
                                     modifier = Modifier.padding(12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text("الإمساك", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("الإمساك (احتياط)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Text(imsakText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                    Text("الفجر $fajrText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("الإمساك الشرعي بأذان الفجر $fajrText", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                                 }
                             }
                             Surface(
@@ -519,10 +544,20 @@ fun RamadanScreen(
             }
 
             items(RamadanHub.authenticRamadanDuas, key = { it.id }) { dua ->
+                val audioId = "ramadan_${dua.id}"
+                val audioKey = OfflineAudioCache.adhkarKey(audioId)
+                val isPlayingThis = audioState.playingId == audioId && !audioState.isLoading
+                val isLoadingThis = audioState.playingId == audioId && audioState.isLoading
+                val isCached = audioKey in downloadedKeys
+                val isDownloading = audioKey in downloadingKeys
+
                 Card(
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isPlayingThis) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -538,9 +573,76 @@ fun RamadanScreen(
                                 text = dua.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
                             )
                             Row {
+                                if (dua.audioUrl != null) {
+                                    IconButton(
+                                        onClick = {
+                                            AdhkarAudioPlayer.togglePlay(
+                                                context = context,
+                                                id = audioId,
+                                                title = dua.title,
+                                                audioUrl = dua.audioUrl,
+                                                reciterAr = "الشيخ حمد الدريهم — حصن المسلم"
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("ramadan_dua_play_${dua.id}")
+                                    ) {
+                                        when {
+                                            isLoadingThis -> CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            isPlayingThis -> Icon(
+                                                imageVector = Icons.Rounded.Stop,
+                                                contentDescription = "إيقاف الدعاء",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.PlayArrow,
+                                                contentDescription = "استماع بصوت حقيقي",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (!isDownloading && !isCached) {
+                                                scope.launch {
+                                                    val ok = OfflineAudioCache.downloadAdhkarAudio(context, audioId, dua.audioUrl)
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (ok) "تم حفظ صوت الدعاء أوفلاين" else "تعذر التحميل حالياً",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("ramadan_dua_download_${dua.id}")
+                                    ) {
+                                        when {
+                                            isDownloading -> CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            isCached -> Icon(
+                                                imageVector = Icons.Rounded.DownloadDone,
+                                                contentDescription = "محفوظ أوفلاين",
+                                                tint = StatusOnTimeGreen,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = "حفظ أوفلاين",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 IconButton(
                                     onClick = {
                                         clipboard.setText(AnnotatedString("${dua.title}\n${dua.text} (${dua.source})"))

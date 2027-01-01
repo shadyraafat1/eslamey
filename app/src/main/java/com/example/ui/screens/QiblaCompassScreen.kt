@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.SensorsOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -50,6 +51,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,10 +96,12 @@ fun QiblaCompassScreen(
         mutableStateOf(LocationQiblaHelper.hasLocationPermission(context))
     }
     var isResolvingLocation by remember { mutableStateOf(false) }
-    var resolvedLocation by remember { mutableStateOf<ResolvedUserLocation?>(null) }
+    var resolvedLocation by remember {
+        mutableStateOf(LocationQiblaHelper.loadSavedLocation(context))
+    }
     var locationNotice by remember { mutableStateOf<String?>(null) }
 
-    // Default to Cairo coordinates until GPS resolves
+    // Use saved GPS location immediately if available; fall back to Cairo until GPS resolves
     val activeLat = resolvedLocation?.latitude ?: 30.0444
     val activeLng = resolvedLocation?.longitude ?: 31.2357
     val activeLabel = resolvedLocation?.labelAr ?: "القاهرة (الافتراضي — اضغط لتحديد موقعك بالـ GPS)"
@@ -108,12 +112,16 @@ fun QiblaCompassScreen(
     val distanceKm = remember(activeLat, activeLng) {
         LocationQiblaHelper.calculateDistanceToKaabaKm(activeLat, activeLng)
     }
+    val magneticDeclination = remember(activeLat, activeLng) {
+        LocationQiblaHelper.magneticDeclinationDegrees(activeLat, activeLng)
+    }
     val directionText = remember(qiblaBearing) {
         LocationQiblaHelper.directionLabelAr(qiblaBearing)
     }
 
     var deviceAzimuth by remember { mutableFloatStateOf(0f) }
     var hasCompassSensor by remember { mutableStateOf(true) }
+    var sensorAccuracy by remember { mutableIntStateOf(SensorManager.SENSOR_STATUS_ACCURACY_HIGH) }
     var wasAligned by remember { mutableStateOf(false) }
 
     fun resolveGpsNow() {
@@ -150,8 +158,8 @@ fun QiblaCompassScreen(
         }
     }
 
-    // Real Android Hardware Compass Sensor Listener
-    DisposableEffect(context) {
+    // Real Android Hardware Compass Sensor Listener (corrected to True North via GeomagneticField)
+    DisposableEffect(context, magneticDeclination) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -172,7 +180,7 @@ fun QiblaCompassScreen(
 
             val listener = object : SensorEventListener {
                 override fun onSensorChanged(event: SensorEvent) {
-                    val rawAzimuth: Float = when (event.sensor.type) {
+                    val rawMagneticAzimuth: Float = when (event.sensor.type) {
                         Sensor.TYPE_ROTATION_VECTOR -> {
                             SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
                             SensorManager.getOrientation(rotMatrix, orientation)
@@ -200,15 +208,23 @@ fun QiblaCompassScreen(
                         else -> return
                     }
 
+                    // Convert Magnetic North heading to True North using local Geomagnetic declination
+                    val rawTrueAzimuth = (rawMagneticAzimuth + magneticDeclination + 360f) % 360f
+
                     // Shortest-angle low-pass smoothing
-                    var delta = rawAzimuth - smoothedAzimuth
+                    var delta = rawTrueAzimuth - smoothedAzimuth
                     if (delta > 180f) delta -= 360f
                     if (delta < -180f) delta += 360f
                     smoothedAzimuth = (smoothedAzimuth + delta * 0.18f + 360f) % 360f
                     deviceAzimuth = smoothedAzimuth
                 }
 
-                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+                    val type = sensor?.type
+                    if (type == Sensor.TYPE_MAGNETIC_FIELD || type == Sensor.TYPE_ROTATION_VECTOR) {
+                        sensorAccuracy = accuracy
+                    }
+                }
             }
 
             if (rotationSensor != null) {
@@ -299,6 +315,11 @@ fun QiblaCompassScreen(
                                     text = "زاوية القبلة: ${qiblaBearing.toInt()}° ($directionText) • المسافة للكعبة: $distanceKm كم",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "التصحيح المغناطيسي للشمال الحقيقي: ${"%+.1f".format(magneticDeclination)}°",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -535,13 +556,42 @@ fun QiblaCompassScreen(
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = "هذا الجهاز لا يحتوي على حساس بوصلة مغناطيسية؛ السهم يعرض زاوية القبلة الفلكية الدقيقة (${qiblaBearing.toInt()}° من الشمال).",
+                                        text = "هذا الجهاز لا يحتوي على حساس بوصلة مغناطيسية؛ السهم يعرض زاوية القبلة الفلكية الدقيقة (${qiblaBearing.toInt()}° من الشمال الحقيقي).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
                             }
                         } else {
+                            if (sensorAccuracy == SensorManager.SENSOR_STATUS_UNRELIABLE ||
+                                sensorAccuracy == SensorManager.SENSOR_STATUS_ACCURACY_LOW
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("qibla_calibration_warning")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.WarningAmber,
+                                            contentDescription = "تنبيه معايرة البوصلة",
+                                            tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = "دقة البوصلة منخفضة بسبب تشويش مغناطيسي! أبعد الهاتف عن المعادن والمغناطيس وحرّكه على شكل رقم 8 في الهواء لإعادة المعايرة.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "لأفضل دقة، ضع الهاتف مسطحاً بعيداً عن المعادن وحرّكه على شكل رقم 8 عند الحاجة للمعايرة.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -550,13 +600,20 @@ fun QiblaCompassScreen(
                             )
                         }
 
-                        Text(
-                            text = "﴿فَوَلِّ وَجْهَكَ شَطْرَ الْمَسْجِدِ الْحَرَامِ﴾",
-                            fontFamily = AmiriFontFamily,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "﴿فَوَلِّ وَجْهَكَ شَطْرَ الْمَسْجِدِ الْحَرَامِ﴾",
+                                fontFamily = AmiriFontFamily,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "(سورة البقرة • الآية ١٤٤)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

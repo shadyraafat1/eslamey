@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +54,8 @@ fun MiniQuranPlayerBar(
     onTogglePlayPause: () -> Unit,
     onNextSurah: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPrevSurah: () -> Unit = {}
 ) {
     val shouldShow = visible && (audioState.isPlaying || audioState.isLoading || audioState.positionMs > 0L)
 
@@ -140,6 +142,17 @@ fun MiniQuranPlayerBar(
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onPrevSurah,
+                        modifier = Modifier.testTag("mini_player_prev")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "السورة السابقة",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
 

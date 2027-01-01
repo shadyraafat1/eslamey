@@ -8,11 +8,14 @@ import android.provider.MediaStore
 import com.example.data.model.ReciterOption
 import com.example.data.remote.MuezzinOption
 import com.example.data.remote.SalawatAudioOption
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -27,10 +30,9 @@ data class QuranBookmark(
 )
 
 /**
- * Manages real offline MP3 downloads for Quran Surahs & Muezzin Adhans
- * inside app-private storage (zero storage permissions needed),
- * live download progress, delete, optional export to phone Downloads/Sakina
- * via MediaStore (API 29+), and persistent Quran reading bookmarks.
+ * Manages real offline MP3 downloads for Quran Surahs, Muezzin Adhans, Salawat, & Adhkar
+ * inside app-private storage (zero storage permissions needed), with disk-space checks,
+ * byte-length integrity verification, background IO indexing, and persistent Quran bookmarks.
  */
 object OfflineAudioCache {
     private const val PREFS_BOOKMARKS = "sakina_quran_bookmarks"
@@ -38,6 +40,9 @@ object OfflineAudioCache {
     private const val KEY_BM_NAME = "bm_name"
     private const val KEY_BM_AYAH = "bm_ayah"
     private const val KEY_BM_PAGE = "bm_page"
+    private const val MIN_FREE_SPACE_BYTES = 5L * 1024L * 1024L // Keep at least 5 MB free
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,34 +69,47 @@ object OfflineAudioCache {
     fun surahKey(reciterId: String, surahNumber: Int): String = "quran_${reciterId}_$surahNumber"
     fun adhanKey(muezzinId: String): String = "adhan_$muezzinId"
     fun salawatKey(salawatId: String): String = "salawat_$salawatId"
+    fun adhkarKey(dhikrId: String): String = "adhkar_$dhikrId"
 
+    /**
+     * Asynchronously refreshes the local audio index off the Main Thread to avoid UI jank.
+     */
     fun refreshIndex(context: Context) {
-        val quranDir = File(context.applicationContext.filesDir, "offline_audio/quran")
-        val adhanDir = File(context.applicationContext.filesDir, "offline_audio/adhan")
-        val salawatDir = File(context.applicationContext.filesDir, "offline_audio/salawat")
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            refreshIndexInternal(appCtx)
+        }
+    }
+
+    suspend fun refreshIndexSuspend(context: Context) = withContext(Dispatchers.IO) {
+        refreshIndexInternal(context.applicationContext)
+    }
+
+    private fun refreshIndexInternal(appCtx: Context) {
+        val quranDir = File(appCtx.filesDir, "offline_audio/quran")
+        val adhanDir = File(appCtx.filesDir, "offline_audio/adhan")
+        val salawatDir = File(appCtx.filesDir, "offline_audio/salawat")
+        val adhkarDir = File(appCtx.filesDir, "offline_audio/adhkar")
         val found = mutableSetOf<String>()
         var totalBytes = 0L
-        quranDir.listFiles()?.forEach { file ->
-            if (file.isFile && file.length() > 1024L && file.name.endsWith(".mp3")) {
-                found.add("quran_${file.name.removeSuffix(".mp3")}")
-                totalBytes += file.length()
+
+        fun scan(dir: File, prefix: String) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.length() > 1024L && file.name.endsWith(".mp3")) {
+                    found.add("${prefix}_${file.name.removeSuffix(".mp3")}")
+                    totalBytes += file.length()
+                }
             }
         }
-        adhanDir.listFiles()?.forEach { file ->
-            if (file.isFile && file.length() > 1024L && file.name.endsWith(".mp3")) {
-                found.add("adhan_${file.name.removeSuffix(".mp3")}")
-                totalBytes += file.length()
-            }
-        }
-        salawatDir.listFiles()?.forEach { file ->
-            if (file.isFile && file.length() > 1024L && file.name.endsWith(".mp3")) {
-                found.add("salawat_${file.name.removeSuffix(".mp3")}")
-                totalBytes += file.length()
-            }
-        }
+
+        scan(quranDir, "quran")
+        scan(adhanDir, "adhan")
+        scan(salawatDir, "salawat")
+        scan(adhkarDir, "adhkar")
+
         _downloadedKeys.value = found
         _offlineBytesTotal.value = totalBytes
-        loadBookmark(context)
+        loadBookmark(appCtx)
     }
 
     fun getLocalSurahFile(context: Context, reciterId: String, surahNumber: Int): File? {
@@ -112,6 +130,13 @@ object OfflineAudioCache {
         return if (file.exists() && file.length() > 1024L) file else null
     }
 
+    fun getLocalAdhkarFile(context: Context, dhikrId: String): File? {
+        val safeId = dhikrId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val dir = File(context.applicationContext.filesDir, "offline_audio/adhkar")
+        val file = File(dir, "${safeId}.mp3")
+        return if (file.exists() && file.length() > 1024L) file else null
+    }
+
     suspend fun downloadSurah(
         context: Context,
         reciter: ReciterOption,
@@ -121,8 +146,8 @@ object OfflineAudioCache {
         if (_downloadingKeys.value.contains(key)) return false
         val dir = File(context.applicationContext.filesDir, "offline_audio/quran").apply { mkdirs() }
         val target = File(dir, "${reciter.id}_${surahNumber}.mp3")
-        val ok = downloadFile(key, reciter.buildSurahUrl(surahNumber), target)
-        if (ok) refreshIndex(context)
+        val ok = downloadFile(context.applicationContext, key, reciter.buildSurahUrl(surahNumber), target)
+        if (ok) refreshIndexSuspend(context)
         return ok
     }
 
@@ -134,8 +159,8 @@ object OfflineAudioCache {
         if (_downloadingKeys.value.contains(key)) return false
         val dir = File(context.applicationContext.filesDir, "offline_audio/adhan").apply { mkdirs() }
         val target = File(dir, "${muezzin.id}.mp3")
-        val ok = downloadFile(key, muezzin.audioUrl, target)
-        if (ok) refreshIndex(context)
+        val ok = downloadFile(context.applicationContext, key, muezzin.audioUrl, target)
+        if (ok) refreshIndexSuspend(context)
         return ok
     }
 
@@ -147,24 +172,48 @@ object OfflineAudioCache {
         if (_downloadingKeys.value.contains(key)) return false
         val dir = File(context.applicationContext.filesDir, "offline_audio/salawat").apply { mkdirs() }
         val target = File(dir, "${salawat.id}.mp3")
-        val ok = downloadFile(key, salawat.audioUrl, target)
-        if (ok) refreshIndex(context)
+        val ok = downloadFile(context.applicationContext, key, salawat.audioUrl, target)
+        if (ok) refreshIndexSuspend(context)
+        return ok
+    }
+
+    suspend fun downloadAdhkarAudio(
+        context: Context,
+        dhikrId: String,
+        audioUrl: String
+    ): Boolean {
+        val safeId = dhikrId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val key = adhkarKey(safeId)
+        if (_downloadingKeys.value.contains(key)) return false
+        val dir = File(context.applicationContext.filesDir, "offline_audio/adhkar").apply { mkdirs() }
+        val target = File(dir, "${safeId}.mp3")
+        val ok = downloadFile(context.applicationContext, key, audioUrl, target)
+        if (ok) refreshIndexSuspend(context)
         return ok
     }
 
     fun deleteSurah(context: Context, reciterId: String, surahNumber: Int) {
-        getLocalSurahFile(context, reciterId, surahNumber)?.delete()
-        refreshIndex(context)
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            getLocalSurahFile(appCtx, reciterId, surahNumber)?.delete()
+            refreshIndexInternal(appCtx)
+        }
     }
 
     fun deleteAdhan(context: Context, muezzinId: String) {
-        getLocalAdhanFile(context, muezzinId)?.delete()
-        refreshIndex(context)
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            getLocalAdhanFile(appCtx, muezzinId)?.delete()
+            refreshIndexInternal(appCtx)
+        }
     }
 
     fun deleteSalawat(context: Context, salawatId: String) {
-        getLocalSalawatFile(context, salawatId)?.delete()
-        refreshIndex(context)
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            getLocalSalawatFile(appCtx, salawatId)?.delete()
+            refreshIndexInternal(appCtx)
+        }
     }
 
     /**
@@ -202,18 +251,25 @@ object OfflineAudioCache {
         }
     }
 
-    private suspend fun downloadFile(key: String, url: String, target: File): Boolean {
+    private suspend fun downloadFile(appCtx: Context, key: String, url: String, target: File): Boolean {
         _downloadingKeys.update { it + key }
         _downloadProgress.update { it + (key to 0) }
         val ok = withContext(Dispatchers.IO) {
             val tempFile = File(target.parentFile, "${target.name}.tmp")
             try {
+                if (appCtx.filesDir.usableSpace < MIN_FREE_SPACE_BYTES) {
+                    return@withContext false
+                }
                 val request = Request.Builder().url(url).build()
+                var expectedLength = -1L
+                var downloaded = 0L
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) return@withContext false
                     val body = response.body ?: return@withContext false
-                    val totalLen = body.contentLength()
-                    var downloaded = 0L
+                    expectedLength = body.contentLength()
+                    if (expectedLength > 0L && appCtx.filesDir.usableSpace < expectedLength + MIN_FREE_SPACE_BYTES) {
+                        return@withContext false
+                    }
                     var lastReportedPct = -1
                     val buffer = ByteArray(8192)
                     body.byteStream().use { input ->
@@ -223,8 +279,8 @@ object OfflineAudioCache {
                                 if (read == -1) break
                                 output.write(buffer, 0, read)
                                 downloaded += read
-                                if (totalLen > 0L) {
-                                    val pct = ((downloaded * 100L) / totalLen).toInt().coerceIn(0, 100)
+                                if (expectedLength > 0L) {
+                                    val pct = ((downloaded * 100L) / expectedLength).toInt().coerceIn(0, 100)
                                     if (pct != lastReportedPct && (pct - lastReportedPct >= 3 || pct == 100)) {
                                         lastReportedPct = pct
                                         _downloadProgress.update { map -> map + (key to pct) }
@@ -234,7 +290,9 @@ object OfflineAudioCache {
                         }
                     }
                 }
-                if (tempFile.length() > 1024L) {
+                // Verify download wasn't truncated mid-stream
+                val integrityOk = downloaded > 1024L && (expectedLength <= 0L || downloaded == expectedLength)
+                if (integrityOk && tempFile.length() > 1024L) {
                     if (target.exists()) target.delete()
                     tempFile.renameTo(target)
                 } else {
@@ -286,5 +344,11 @@ object OfflineAudioCache {
             .putInt(KEY_BM_PAGE, bookmark.page)
             .apply()
         _bookmark.value = bookmark
+    }
+
+    fun clearBookmark(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_BOOKMARKS, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
+        _bookmark.value = null
     }
 }

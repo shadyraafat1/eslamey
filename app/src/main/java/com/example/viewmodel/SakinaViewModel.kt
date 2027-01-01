@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.content.AuthenticContent
 import com.example.data.model.DailyPrayerLog
 import com.example.data.model.HabitPlan
@@ -15,12 +16,16 @@ import com.example.data.model.UserProfile
 import com.example.data.repository.SakinaRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -35,12 +40,20 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SakinaViewModel(
     private val repository: SakinaRepository,
     val currentUserId: String
 ) : ViewModel() {
 
-    val todayKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    private fun computeTodayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    // Dynamic todayKey that rolls over cleanly past midnight!
+    private val _todayKeyFlow = MutableStateFlow(computeTodayKey())
+    val todayKey: String get() = _todayKeyFlow.value
+
+    private val _retrySignal = MutableStateFlow(0)
+    private val _bootstrapError = MutableStateFlow<String?>(null)
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
@@ -51,34 +64,65 @@ class SakinaViewModel(
     private val _inAppReminder = MutableStateFlow<String?>(null)
     val inAppReminder: StateFlow<String?> = _inAppReminder.asStateFlow()
 
-    val profileState: StateFlow<UiState<UserProfile>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile?, UiState<UserProfile>> { profile ->
-            if (profile != null) UiState.Success(profile) else UiState.Loading
+    // Pending optimistic Tasbih counter so rapid taps are instant in UI & batched into 1 Firestore write!
+    private val _pendingTasbihDelta = MutableStateFlow(0L)
+    private var tasbihFlushJob: Job? = null
+
+    private val rawProfileState: StateFlow<UiState<UserProfile>> = combine(
+        _retrySignal.flatMapLatest {
+            repository.observeUserProfile(currentUserId)
+                .map<UserProfile?, UiState<UserProfile>> { profile ->
+                    if (profile != null) UiState.Success(profile) else UiState.Loading
+                }
+                .catch { error ->
+                    val root = unwrapFirestoreOrRethrow(error)
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Error observing profile", root)
+                    emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل ملفك الشخصي"))
+                }
+        },
+        _bootstrapError
+    ) { observed, bootErr ->
+        if (observed is UiState.Loading && bootErr != null) UiState.Error(bootErr) else observed
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UiState.Loading
+    )
+
+    val profileState: StateFlow<UiState<UserProfile>> = combine(
+        rawProfileState,
+        _pendingTasbihDelta
+    ) { state, pending ->
+        if (state is UiState.Success && pending > 0L) {
+            state.copy(
+                data = state.data.copy(
+                    tasbihTotalCount = (state.data.tasbihTotalCount + pending).coerceAtMost(10_000_000L)
+                )
+            )
+        } else {
+            state
         }
-        .catch { error ->
-            val root = unwrapFirestoreOrRethrow(error)
-            Log.w(TAG, "Error observing profile", root)
-            emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل ملفك الشخصي"))
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = UiState.Loading
+    )
+
+    val prayerLogState: StateFlow<UiState<DailyPrayerLog>> = _todayKeyFlow
+        .flatMapLatest { dateKey ->
+            repository.observePrayerLog(currentUserId, dateKey)
+                .map<DailyPrayerLog, UiState<DailyPrayerLog>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapFirestoreOrRethrow(error)
+                    if (BuildConfig.DEBUG) Log.w(TAG, "Error observing prayers", root)
+                    emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل سجل الصلاة"))
+                }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000L),
             initialValue = UiState.Loading
         )
-
-    val prayerLogState: StateFlow<UiState<DailyPrayerLog>> =
-        repository.observePrayerLog(currentUserId, todayKey)
-            .map<DailyPrayerLog, UiState<DailyPrayerLog>> { UiState.Success(it) }
-            .catch { error ->
-                val root = unwrapFirestoreOrRethrow(error)
-                Log.w(TAG, "Error observing prayers", root)
-                emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل سجل الصلاة"))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
-            )
 
     val recentPrayerLogsState: StateFlow<List<DailyPrayerLog>> =
         repository.observeRecentPrayerLogs(currentUserId)
@@ -108,7 +152,7 @@ class SakinaViewModel(
             .map<List<HabitPlan>, UiState<List<HabitPlan>>> { UiState.Success(it) }
             .catch { error ->
                 val root = unwrapFirestoreOrRethrow(error)
-                Log.w(TAG, "Error observing habit plans", root)
+                if (BuildConfig.DEBUG) Log.w(TAG, "Error observing habit plans", root)
                 emit(UiState.Error(root.localizedMessage ?: "تعذر تحميل خطة الـ 7 أيام"))
             }
             .stateIn(
@@ -118,10 +162,31 @@ class SakinaViewModel(
             )
 
     init {
-        viewModelScope.launch {
-            repository.ensureUserProfile(currentUserId)
-        }
+        bootstrapProfile()
         startGentleInAppReminders()
+    }
+
+    private fun bootstrapProfile() {
+        viewModelScope.launch {
+            _bootstrapError.value = null
+            val res = repository.ensureUserProfile(currentUserId)
+            if (res.isFailure && rawProfileState.value is UiState.Loading) {
+                _bootstrapError.value = "تعذر الاتصال بالسحابة لتهيئة حسابك. تحقق من الإنترنت وحاول مجدداً أو استخدم الوضع الأوفلاين."
+            }
+        }
+    }
+
+    fun retryProfileLoad() {
+        _bootstrapError.value = null
+        _retrySignal.value += 1
+        bootstrapProfile()
+    }
+
+    fun refreshDateIfNeeded() {
+        val current = computeTodayKey()
+        if (_todayKeyFlow.value != current) {
+            _todayKeyFlow.value = current
+        }
     }
 
     private fun startGentleInAppReminders() {
@@ -129,13 +194,17 @@ class SakinaViewModel(
             var index = 0
             delay(25_000L)
             while (isActive) {
-                val profile = (profileState.value as? UiState.Success)?.data
-                if (profile == null || profile.remindersEnabled) {
-                    _inAppReminder.value =
-                        AuthenticContent.gentleInAppReminders[index % AuthenticContent.gentleInAppReminders.size]
-                    index++
-                    delay(7_000L)
-                    _inAppReminder.value = null
+                refreshDateIfNeeded()
+                // Only show reminders while UI is actively visible in foreground
+                if (_inAppReminder.subscriptionCount.value > 0) {
+                    val profile = (profileState.value as? UiState.Success)?.data
+                    if (profile == null || profile.remindersEnabled) {
+                        _inAppReminder.value =
+                            AuthenticContent.gentleInAppReminders[index % AuthenticContent.gentleInAppReminders.size]
+                        index++
+                        delay(7_000L)
+                        _inAppReminder.value = null
+                    }
                 }
                 delay(75_000L)
             }
@@ -199,7 +268,7 @@ class SakinaViewModel(
                 mapOf("prayerCityId" to cityId.take(40))
             )
             if (res.isSuccess) {
-                _statusBanner.value = "تم تحديث المدينة وجلب مواقيت الصلاة."
+                _statusBanner.value = "تم تحديث المدينة ومواقيت الصلاة بنجاح."
             }
         }
     }
@@ -271,7 +340,7 @@ class SakinaViewModel(
     }
 
     fun setSalawatPhraseIndex(index: Int) {
-        val safeIndex = index.coerceIn(0, 5).toLong()
+        val safeIndex = index.coerceIn(0, 10).toLong()
         viewModelScope.launch {
             repository.updateProfileFields(
                 currentUserId,
@@ -281,6 +350,7 @@ class SakinaViewModel(
     }
 
     fun updatePrayerStatus(prayer: PrayerName, status: PrayerStatus, persona: UserPersona) {
+        refreshDateIfNeeded()
         viewModelScope.launch {
             val prevLog = (prayerLogState.value as? UiState.Success)?.data
             val prevStatus = prevLog?.statusFor(prayer) ?: PrayerStatus.NONE
@@ -299,6 +369,7 @@ class SakinaViewModel(
     }
 
     fun selectMood(mood: MoodType) {
+        refreshDateIfNeeded()
         _selectedMoodForDialog.value = mood
         viewModelScope.launch {
             repository.recordMoodCheckIn(currentUserId, todayKey, mood)
@@ -384,19 +455,67 @@ class SakinaViewModel(
     }
 
     fun awardGoodDeedPoints(delta: Long) {
-        val current = (profileState.value as? UiState.Success)?.data ?: return
-        val updated = (current.goodDeedsPoints + delta).coerceIn(0L, 100000L)
+        if (delta <= 0L) return
         viewModelScope.launch {
-            repository.updateProfileFields(currentUserId, mapOf("goodDeedsPoints" to updated))
+            repository.incrementProfileCounter(
+                userId = currentUserId,
+                field = "goodDeedsPoints",
+                delta = delta,
+                maxCap = 100_000L
+            )
         }
     }
 
+    /**
+     * Batches rapid Tasbih taps in memory and flushes once after 1.5s of idle time using
+     * an atomic Firestore transaction — eliminates write storms and lost counts!
+     */
     fun incrementTasbihTotal(delta: Long = 1L) {
-        val current = (profileState.value as? UiState.Success)?.data ?: return
-        val updated = (current.tasbihTotalCount + delta).coerceIn(0L, 10000000L)
-        viewModelScope.launch {
-            repository.updateProfileFields(currentUserId, mapOf("tasbihTotalCount" to updated))
+        if (delta <= 0L) return
+        _pendingTasbihDelta.value += delta
+        tasbihFlushJob?.cancel()
+        tasbihFlushJob = viewModelScope.launch {
+            delay(1500L)
+            flushPendingTasbih()
         }
+    }
+
+    private suspend fun flushPendingTasbih() {
+        val toFlush = _pendingTasbihDelta.value
+        if (toFlush <= 0L) return
+        _pendingTasbihDelta.value = 0L
+        val res = repository.incrementProfileCounter(
+            userId = currentUserId,
+            field = "tasbihTotalCount",
+            delta = toFlush,
+            maxCap = 10_000_000L
+        )
+        if (res.isFailure) {
+            // Restore pending count so nothing is lost on transient offline errors
+            _pendingTasbihDelta.value += toFlush
+        }
+    }
+
+    fun deleteAccount(
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.deleteUserAccountAndData(currentUserId)
+            if (res.isSuccess) {
+                onSuccess()
+            } else {
+                val msg = res.exceptionOrNull()?.localizedMessage
+                    ?: "تعذر حذف الحساب. قد يتطلب الأمر إعادة تسجيل الدخول حديثاً ثم المحاولة مجدداً."
+                _statusBanner.value = msg
+                onError(msg)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        tasbihFlushJob?.cancel()
+        super.onCleared()
     }
 
     private fun unwrapFirestoreOrRethrow(error: Throwable): Throwable {

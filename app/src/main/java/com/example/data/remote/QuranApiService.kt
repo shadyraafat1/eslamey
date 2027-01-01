@@ -1,8 +1,6 @@
 package com.example.data.remote
 
 import com.example.data.model.Mp3QuranRecitersResponse
-import com.example.data.model.QuranSearchMatch
-import com.example.data.model.QuranSearchResponse
 import com.example.data.model.ReciterOption
 import com.example.data.model.SurahDetailResponse
 import com.example.data.model.SurahListResponse
@@ -25,9 +23,6 @@ interface AlQuranCloudApi {
 
     @GET("surah/{number}/ar.muyassar")
     suspend fun getSurahTafsirMuyassar(@Path("number") surahNumber: Int): SurahDetailResponse
-
-    @GET("search/{keyword}/all/quran-simple-clean")
-    suspend fun searchQuranVerses(@Path("keyword") keyword: String): QuranSearchResponse
 }
 
 interface Mp3QuranApi {
@@ -67,7 +62,54 @@ object QuranNetworkClient {
             .create(Mp3QuranApi::class.java)
     }
 
-    // Verified default reciters with MP3Quran CDN servers (dynamically refreshed from MP3Quran API v3)
+    private val abdulrahmanMossadSurahUrls: Map<Int, String> = mapOf(
+        2 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/002-003.mp3",
+        3 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/003-003.mp3",
+        5 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/005-001.mp3",
+        7 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/007-001.mp3",
+        10 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/010-001.mp3",
+        11 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/011.mp3",
+        13 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/013-003.mp3",
+        14 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/014-001.mp3",
+        15 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/015.mp3",
+        16 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/016-002.mp3",
+        17 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/017.mp3",
+        19 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/019-003.mp3",
+        21 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/021-001.mp3",
+        23 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/023-001.mp3",
+        24 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/024-001.mp3",
+        25 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/025-002.mp3",
+        27 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/027-001.mp3",
+        29 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/029-002.mp3",
+        30 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/030-001.mp3",
+        32 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/032.mp3",
+        39 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/039-001.mp3",
+        49 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/049.mp3",
+        67 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/067.mp3",
+        73 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/073.mp3",
+        78 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/078.mp3",
+        87 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/087.mp3",
+        88 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/088.mp3",
+        93 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/093.mp3",
+        94 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/094.mp3",
+        95 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/095.mp3",
+        100 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/100.mp3",
+        101 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/101.mp3",
+        107 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/107.mp3",
+        112 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/112.mp3",
+        113 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/113.mp3",
+        114 to "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/114.mp3"
+    )
+
+    private val islamSobhiExtraSurahUrls: Map<Int, String> = mapOf(
+        37 to "https://media.way2quran.com/islam-sobhi/hafs-an-asim/037.mp3",
+        39 to "https://media.way2quran.com/islam-sobhi/hafs-an-asim/039.mp3",
+        40 to "https://media.way2quran.com/islam-sobhi/hafs-an-asim/040.mp3",
+        45 to "https://media.way2quran.com/islam-sobhi/hafs-an-asim/045.mp3",
+        65 to "https://media.way2quran.com/islam-sobhi/hafs-an-asim/065.mp3"
+    )
+
+    // Verified default reciters with MP3Quran / Way2Quran CDN servers (dynamically refreshed from MP3Quran API v3)
     val defaultReciters: List<ReciterOption> = listOf(
         ReciterOption(
             id = "alafasy",
@@ -75,6 +117,24 @@ object QuranNetworkClient {
             styleAr = "حفص عن عاصم — مرتل",
             searchKeyword = "العفاسي",
             serverBaseUrl = "https://server8.mp3quran.net/afs/"
+        ),
+        ReciterOption(
+            id = "islam_sobhi",
+            nameAr = "إسلام صبحي",
+            styleAr = "حفص عن عاصم — مرتل (114 سورة)",
+            searchKeyword = "إسلام صبحي",
+            serverBaseUrl = "https://cdn.mp3quran.net/audio/islam-sobhi/r1/",
+            availableSurahs = null,
+            customSurahUrls = islamSobhiExtraSurahUrls
+        ),
+        ReciterOption(
+            id = "abdulrahman_mossad",
+            nameAr = "عبد الرحمن مسعد",
+            styleAr = "حفص عن عاصم — 36 سورة مختارة",
+            searchKeyword = "عبد الرحمن مسعد",
+            serverBaseUrl = "https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/",
+            availableSurahs = abdulrahmanMossadSurahUrls.keys,
+            customSurahUrls = abdulrahmanMossadSurahUrls
         ),
         ReciterOption(
             id = "minshawi",
@@ -110,13 +170,17 @@ object QuranNetworkClient {
         return try {
             val response = mp3QuranApi.getReciters("ar")
             defaultReciters.map { fallback ->
+                if (fallback.availableSurahs != null && fallback.customSurahUrls.isNotEmpty()) {
+                    return@map fallback
+                }
+                val minRequiredSurahs = if (fallback.customSurahUrls.isNotEmpty()) 100 else 114
                 val matched = response.reciters.firstOrNull { dto ->
                     dto.name.contains(fallback.searchKeyword)
                 }
                 val bestMoshaf = matched?.moshaf
-                    ?.filter { it.surah_total >= 114 && it.server.isNotBlank() }
+                    ?.filter { it.surah_total >= minRequiredSurahs && it.server.isNotBlank() }
                     ?.firstOrNull { it.name.contains("مرتل") || it.name.contains("حفص") }
-                    ?: matched?.moshaf?.firstOrNull { it.surah_total >= 114 && it.server.isNotBlank() }
+                    ?: matched?.moshaf?.firstOrNull { it.surah_total >= minRequiredSurahs && it.server.isNotBlank() }
                 if (bestMoshaf != null) {
                     fallback.copy(serverBaseUrl = bestMoshaf.server)
                 } else {
@@ -126,81 +190,5 @@ object QuranNetworkClient {
         } catch (_: Exception) {
             defaultReciters
         }
-    }
-
-    private val arabicDiacriticsRegex = Regex("[\u064B-\u065F\u0670\u06D6-\u06ED]")
-
-    private val specialNameSearchKeywords = mapOf(
-        "مالك الملك" to listOf("مالك الملك"),
-        "ذو الجلال والإكرام" to listOf("ذو الجلال", "ذي الجلال"),
-        "المحصي" to listOf("أحصاه", "احصاه"),
-        "الرشيد" to listOf("رشد"),
-        "الباعث" to listOf("يبعث", "بعثناهم"),
-        "المحيي" to listOf("يحيي"),
-        "المميت" to listOf("يميت"),
-        "المعز" to listOf("تعز", "العزة"),
-        "المذل" to listOf("تذل"),
-        "القابض" to listOf("يقبض"),
-        "الباسط" to listOf("يبسط"),
-        "الخافض" to listOf("خافضة"),
-        "الرافع" to listOf("رافعك", "يرفع"),
-        "المقدم" to listOf("قدم"),
-        "المؤخر" to listOf("يؤخر"),
-        "الجليل" to listOf("الجلال"),
-        "الماجد" to listOf("المجيد"),
-        "الواجد" to listOf("وجد"),
-        "المنتقم" to listOf("منتقمون", "انتقام"),
-        "المقسط" to listOf("المقسطين", "القسط"),
-        "المغني" to listOf("أغنى", "يغني"),
-        "المانع" to listOf("يمنعون", "مانعتهم"),
-        "الضار" to listOf("ضار"),
-        "النافع" to listOf("ينفع"),
-        "الباقي" to listOf("يبقى", "باق"),
-        "الصبور" to listOf("الصابرين")
-    )
-
-    fun normalizeArabicNameForSearch(rawName: String): String {
-        return rawName
-            .replace(arabicDiacriticsRegex, "")
-            .replace("ٱ", "ا")
-            .replace("أ", "ا")
-            .replace("إ", "ا")
-            .replace("آ", "ا")
-            .trim()
-    }
-
-    /**
-     * Fetches authentic Quranic verses mentioning an Attribute/Name of Allah from AlQuran Cloud.
-     * Falls back cleanly to alternate morphological roots when a name appears in verb form.
-     */
-    suspend fun searchAllahNameVerses(rawName: String): Pair<Int, List<QuranSearchMatch>> {
-        val clean = normalizeArabicNameForSearch(rawName)
-        val candidates = mutableListOf<String>()
-        candidates.add(clean)
-        // Add stripped-AL variant if needed (e.g. "الرحمن" -> "رحمن")
-        if (clean.startsWith("ال") && clean.length > 4) {
-            candidates.add(clean.removePrefix("ال"))
-        }
-        specialNameSearchKeywords[clean]?.let { candidates.addAll(it) }
-
-        val distinctMatches = LinkedHashMap<Int, QuranSearchMatch>()
-        var totalCount = 0
-        for (kw in candidates.distinct()) {
-            try {
-                val resp = alQuranApi.searchQuranVerses(kw)
-                val matches = resp.data?.matches.orEmpty()
-                if (matches.isNotEmpty()) {
-                    if (totalCount == 0) totalCount = resp.data?.count ?: matches.size
-                    matches.forEach { m -> distinctMatches.putIfAbsent(m.number, m) }
-                    // Stop at first strong exact match batch so results remain strictly relevant
-                    if (distinctMatches.size >= 1) {
-                        return Pair(distinctMatches.size, distinctMatches.values.toList())
-                    }
-                }
-            } catch (_: Exception) {
-                // Continue trying alternate keyword or surface error if all fail
-            }
-        }
-        return Pair(0, emptyList())
     }
 }

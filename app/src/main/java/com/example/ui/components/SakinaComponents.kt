@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -20,16 +21,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -50,9 +55,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,13 +128,25 @@ fun InAppReminderBanner(
     }
 }
 
+private const val PARENTAL_PREFS = "sakina_parental_lock"
+private const val KEY_PARENTAL_PIN = "parent_pin"
+
 @Composable
 fun ParentalLockDialog(
     onUnlocked: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var numA by remember { mutableIntStateOf(Random.nextInt(4, 10)) }
-    var numB by remember { mutableIntStateOf(Random.nextInt(3, 10)) }
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.applicationContext.getSharedPreferences(PARENTAL_PREFS, Context.MODE_PRIVATE)
+    }
+    var savedPin by remember { mutableStateOf(prefs.getString(KEY_PARENTAL_PIN, null)) }
+    var isSettingPin by remember { mutableStateOf(false) }
+    var newPinInput by remember { mutableStateOf("") }
+
+    // Harder 2-digit × 1-digit challenge (e.g., 14 × 7) when no custom PIN is set
+    var numA by remember { mutableIntStateOf(Random.nextInt(12, 20)) }
+    var numB by remember { mutableIntStateOf(Random.nextInt(6, 10)) }
     var answerInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -143,7 +162,7 @@ fun ParentalLockDialog(
         },
         title = {
             Text(
-                text = "القفل الأبوي للوالدين",
+                text = if (isSettingPin) "تعيين رمز قفل أبوي (4 أرقام)" else "القفل الأبوي للوالدين",
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center
             )
@@ -153,40 +172,86 @@ fun ParentalLockDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "لحماية وضع الأطفال، يرجى حل المسألة الحسابية التالية للخروج أو فتح الإعدادات:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
+                if (isSettingPin) {
                     Text(
-                        text = "$numA × $numB = ؟",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                        text = "أدخل رمزاً من 4 أرقام يحفظه الوالدان للخروج من وضع الأطفال لاحقاً:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = {
+                            if (it.length <= 4) newPinInput = it.filter { ch -> ch.isDigit() }
+                            errorMsg = null
+                        },
+                        label = { Text("رمز من 4 أرقام") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = errorMsg != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parental_pin_setup_input")
+                    )
+                } else if (!savedPin.isNullOrBlank()) {
+                    Text(
+                        text = "أدخل الرمز الأبوي المكون من 4 أرقام للخروج من وضع الأطفال أو فتح الإعدادات:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = answerInput,
+                        onValueChange = {
+                            if (it.length <= 4) answerInput = it.filter { ch -> ch.isDigit() }
+                            errorMsg = null
+                        },
+                        label = { Text("الرمز الأبوي (4 أرقام)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        isError = errorMsg != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parental_lock_input")
+                    )
+                } else {
+                    Text(
+                        text = "لحماية وضع الأطفال، يرجى حل المسألة الحسابية التالية للخروج أو فتح الإعدادات:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "$numA × $numB = ؟",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = answerInput,
+                        onValueChange = {
+                            answerInput = it.filter { ch -> ch.isDigit() }
+                            errorMsg = null
+                        },
+                        label = { Text("اكتب الناتج هنا") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = errorMsg != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("parental_lock_input")
                     )
                 }
-                OutlinedTextField(
-                    value = answerInput,
-                    onValueChange = {
-                        answerInput = it.filter { ch -> ch.isDigit() }
-                        errorMsg = null
-                    },
-                    label = { Text("اكتب الناتج هنا") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    isError = errorMsg != null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("parental_lock_input")
-                )
-                if (errorMsg != null) {
+                errorMsg?.let { msg ->
                     Text(
-                        text = errorMsg!!,
+                        text = msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -196,24 +261,125 @@ fun ParentalLockDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = answerInput.toIntOrNull()
-                    if (parsed == numA * numB) {
-                        onUnlocked()
+                    if (isSettingPin) {
+                        if (newPinInput.length == 4) {
+                            prefs.edit().putString(KEY_PARENTAL_PIN, newPinInput).apply()
+                            savedPin = newPinInput
+                            isSettingPin = false
+                            onUnlocked()
+                        } else {
+                            errorMsg = "يرجى إدخال 4 أرقام بالضبط."
+                        }
+                    } else if (!savedPin.isNullOrBlank()) {
+                        if (answerInput == savedPin) {
+                            onUnlocked()
+                        } else {
+                            errorMsg = "الرمز الأبوي غير صحيح."
+                            answerInput = ""
+                        }
                     } else {
-                        errorMsg = "إجابة غير صحيحة، جرّب المسألة الجديدة."
-                        numA = Random.nextInt(4, 10)
-                        numB = Random.nextInt(3, 10)
-                        answerInput = ""
+                        val parsed = answerInput.toIntOrNull()
+                        if (parsed == numA * numB) {
+                            onUnlocked()
+                        } else {
+                            errorMsg = "إجابة غير صحيحة، جرّب المسألة الجديدة."
+                            numA = Random.nextInt(12, 20)
+                            numB = Random.nextInt(6, 10)
+                            answerInput = ""
+                        }
                     }
                 },
                 modifier = Modifier.testTag("parental_lock_confirm")
             ) {
-                Text("تأكيد")
+                Text(if (isSettingPin) "حفظ الرمز وفتح" else "تأكيد")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("إلغاء")
+            Row {
+                if (!isSettingPin && savedPin.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            val parsed = answerInput.toIntOrNull()
+                            if (parsed == numA * numB) {
+                                isSettingPin = true
+                                errorMsg = null
+                            } else {
+                                errorMsg = "أجب المسألة أولاً لتعيين رمز خاص للوالدين."
+                            }
+                        }
+                    ) {
+                        Text("تعيين رمز PIN")
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("إلغاء")
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun PrivacyPolicyDialog(
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Policy,
+                contentDescription = "سياسة الخصوصية",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+        },
+        title = {
+            Text(
+                text = "سياسة الخصوصية وحماية البيانات",
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "تطبيق «سكينة» مجاني بالكامل (صدقة جارية) دون إعلانات أو بيع للبيانات. إليك كيف نحمي خصوصيتك بشفافية:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "١. الاستخدام بدون حساب أو بحساب Google:\nيمكنك استخدام القرآن والأذكار ومواقيت الصلاة والأذان والقبلة ورمضانيات بدون تسجيل دخول. وعند تسجيل الدخول بـ Google تُحفظ صلواتك ووردك وخطتك في حسابك السحابي للمزامنة فقط.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "٢. الموقع الجغرافي (GPS):\nإذن الموقع اختياري ويُستخدم محلياً على جهازك فقط لحساب مواقيت الصلاة بدقة واتجاه القبلة، ولا يُخزَّن على خوادمنا ولا يُشارك مع أي طرف ثالث.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "٣. غرفة الفضفضة الموحّدة وحائط الدعوات:\nالمشاركة بهوية مجهولة تماماً دون إظهار اسمك أو بريدك الإلكتروني. وتُخضع المنشورات لفلتر آلي مع إمكانية الإبلاغ والإخفاء الفوري. كما يُمنع وضع الأطفال من الوصول لغرف المجتمع.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "٤. الملفات الصوتية والتخزين المحلي:\nالتلاوات والأذكار والأذان المحمّلة للاستماع أوفلاين تُحفظ في مساحة جهازك المحلية فقط ولا تُرفع للنسخ الاحتياطي السحابي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "٥. حذف حسابك وبياناتك بالكامل:\nيمكنك في أي وقت الضغط على «حذف حسابي وبياناتي نهائياً» من الإعدادات لحذف ملفك وسجل صلواتك ومشاركاتك السحابية وبياناتك المحلية بالكامل.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) {
+                Text("فهمت")
             }
         }
     )
@@ -344,9 +510,14 @@ fun SettingsDialog(
     onOpenPrayerAdhan: () -> Unit,
     onOpenWidgetThemes: () -> Unit,
     onSignOut: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isGuestMode: Boolean = false,
+    onSignInFromGuest: () -> Unit = {},
+    onDeleteAccount: () -> Unit = {}
 ) {
     val activePersona = profile.personaEnum()
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -474,21 +645,75 @@ fun SettingsDialog(
                     Text("ويدجت الشاشة الرئيسية (ليكود وأويل جلاس)")
                 }
 
-                HorizontalDivider()
-
                 OutlinedButton(
-                    onClick = onSignOut,
+                    onClick = { showPrivacyDialog = true },
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("settings_sign_out_button")
+                        .height(48.dp)
+                        .testTag("settings_privacy_policy_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = "تسجيل الخروج",
+                        imageVector = Icons.Rounded.Policy,
+                        contentDescription = "سياسة الخصوصية",
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("تسجيل الخروج من الحساب")
+                    Text("سياسة الخصوصية وحماية البيانات")
+                }
+
+                HorizontalDivider()
+
+                if (isGuestMode) {
+                    Button(
+                        onClick = onSignInFromGuest,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_guest_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Login,
+                            contentDescription = "تسجيل الدخول",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("تسجيل الدخول بـ Google للمزامنة والمجتمع")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = "تسجيل الخروج",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("تسجيل الخروج من الحساب")
+                    }
+
+                    TextButton(
+                        onClick = { showDeleteConfirm = true },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_delete_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteForever,
+                            contentDescription = "حذف الحساب",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("حذف حسابي وبياناتي نهائياً")
+                    }
                 }
             }
         },
@@ -498,4 +723,48 @@ fun SettingsDialog(
             }
         }
     )
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteForever,
+                    contentDescription = "تأكيد حذف الحساب",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("تأكيد حذف الحساب نهائياً") },
+            text = {
+                Text(
+                    text = "سيتم حذف ملفك الشخصي وسجل صلواتك ومشاركاتك السحابية وبياناتك المحلية على هذا الجهاز نهائياً دون إمكانية التراجع. هل أنت متأكد؟",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAccount()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_account_button")
+                ) {
+                    Text("نعم، احذف نهائياً")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("تراجع")
+                }
+            }
+        )
+    }
 }

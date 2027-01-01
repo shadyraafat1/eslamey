@@ -132,7 +132,7 @@ fun HabitPlanScreen(
                     )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(habitSuggestions) { suggestion ->
+                        items(habitSuggestions, key = { it }) { suggestion ->
                             SuggestionChip(
                                 onClick = { habitInput = suggestion },
                                 label = { Text(suggestion, style = MaterialTheme.typography.labelMedium) },
@@ -255,7 +255,7 @@ fun HabitPlanScreen(
                 }
             }
 
-            items(steps) { step ->
+            items(steps, key = { it.day }) { step ->
                 val isDone = activePlan.completedDays.contains(step.day.toLong())
                 Card(
                     shape = RoundedCornerShape(20.dp),

@@ -1,11 +1,9 @@
 package com.example.data.repository
 
 import android.util.Log
-import com.google.firebase.auth.FirebaseAuth
+import com.example.BuildConfig
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import org.json.JSONArray
-import org.json.JSONObject
 
 enum class OperationType(val value: String) {
     CREATE("create"),
@@ -16,6 +14,10 @@ enum class OperationType(val value: String) {
     WRITE("write")
 }
 
+/**
+ * Logs anonymized Firestore diagnostics strictly in debug builds without exposing any user PII
+ * (no emails, provider identities, or UIDs in system logs).
+ */
 fun handleFirestoreError(
     exception: Throwable,
     operationType: OperationType,
@@ -26,32 +28,10 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
-
-    val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
-    } ?: emptyList()
-
-    val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
-        put("emailVerified", currentUser?.isEmailVerified)
-        put("tenantId", currentUser?.tenantId)
-        put("providerInfo", JSONArray(providerInfoList))
+    val code = (rootError as? FirebaseFirestoreException)?.code?.name ?: rootError.javaClass.simpleName
+    val summary = "op=${operationType.value}, code=$code, path=${path?.substringBefore("/") ?: "unknown"}"
+    if (BuildConfig.DEBUG) {
+        Log.e("FirestoreError", "Firestore Error ($summary): ${rootError.message}")
     }
-
-    val errorInfoJson = JSONObject().apply {
-        put("error", rootError.message ?: rootError.toString())
-        put("operationType", operationType.value)
-        put("path", path)
-        put("authInfo", authInfoJson)
-    }
-
-    val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
-    return jsonString
+    return summary
 }

@@ -35,19 +35,26 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,9 +79,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.content.AdhkarFavoritesStore
 import com.example.data.content.AdhkarLibrary
+import com.example.data.content.AllahNameItem
 import com.example.data.content.AuthenticContent
 import com.example.data.content.DhikrCategory
 import com.example.data.content.LibraryDhikrItem
+import com.example.data.model.QuranSearchMatch
+import com.example.data.remote.QuranNetworkClient
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.StatusOnTimeGreen
 
@@ -87,7 +97,7 @@ fun AdhkarScreen(
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
-    val counts = remember { mutableStateMapOf<String, Int>() }
+    val dailyCounts by AdhkarFavoritesStore.dailyCounts.collectAsStateWithLifecycle()
     val favoriteIds by AdhkarFavoritesStore.favoriteIds.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
@@ -139,8 +149,10 @@ fun AdhkarScreen(
 
         when (selectedTab) {
             0 -> AdhkarLibraryView(
-                counts = counts,
+                counts = dailyCounts,
                 favoriteIds = favoriteIds,
+                onSetCount = { id, nextCount -> AdhkarFavoritesStore.setDailyCount(context, id, nextCount) },
+                onResetCategory = { ids -> AdhkarFavoritesStore.resetDailyCounts(context, ids) },
                 onToggleFavorite = { id -> AdhkarFavoritesStore.toggleFavorite(context, id) },
                 onDhikrCompleted = onDhikrCompleted
             )
@@ -157,8 +169,10 @@ fun AdhkarScreen(
 
 @Composable
 private fun AdhkarLibraryView(
-    counts: MutableMap<String, Int>,
+    counts: Map<String, Int>,
     favoriteIds: Set<String>,
+    onSetCount: (String, Int) -> Unit,
+    onResetCategory: (Collection<String>) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onDhikrCompleted: () -> Unit
 ) {
@@ -283,7 +297,7 @@ private fun AdhkarLibraryView(
                             if (completedInCategory > 0 || categoryBaseItems.any { (counts[it.id] ?: 0) > 0 }) {
                                 TextButton(
                                     onClick = {
-                                        categoryBaseItems.forEach { counts[it.id] = 0 }
+                                        onResetCategory(categoryBaseItems.map { it.id })
                                     },
                                     modifier = Modifier
                                         .height(48.dp)
@@ -368,13 +382,13 @@ private fun AdhkarLibraryView(
                         if (current < dhikr.targetCount) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val next = current + 1
-                            counts[dhikr.id] = next
+                            onSetCount(dhikr.id, next)
                             if (next == dhikr.targetCount) {
                                 onDhikrCompleted()
                             }
                         }
                     },
-                    onResetSingle = { counts[dhikr.id] = 0 },
+                    onResetSingle = { onSetCount(dhikr.id, 0) },
                     onToggleFavorite = { onToggleFavorite(dhikr.id) },
                     onCopy = {
                         val shareText = "${dhikr.title}\n${dhikr.text}\n\n${dhikr.benefit} (${dhikr.source})"
@@ -548,9 +562,12 @@ private fun LibraryDhikrCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NamesOfAllahView() {
     var query by remember { mutableStateOf("") }
+    var selectedName by remember { mutableStateOf<AllahNameItem?>(null) }
+
     val filteredNames = remember(query) {
         val q = query.trim()
         if (q.isEmpty()) AdhkarLibrary.ninetyNineNames
@@ -573,16 +590,27 @@ private fun NamesOfAllahView() {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "«إِنَّ لِلَّهِ تِسْعَةً وَتِسْعِينَ اسْمًا مِائَةً إِلَّا وَاحِدًا، مَنْ أَحْصَاهَا دَخَلَ الْجَنَّةَ» — متفق عليه",
-                    fontFamily = AmiriFontFamily,
-                    fontSize = 17.sp,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    textAlign = TextAlign.Center,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp)
-                )
+                        .padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "«إِنَّ لِلَّهِ تِسْعَةً وَتِسْعِينَ اسْمًا مِائَةً إِلَّا وَاحِدًا، مَنْ أَحْصَاهَا دَخَلَ الْجَنَّةَ» — متفق عليه",
+                        fontFamily = AmiriFontFamily,
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "اضغط على أي اسم لعرض معناه وكل الآيات القرآنية التي ذُكر فيها",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
 
             OutlinedTextField(
@@ -614,10 +642,13 @@ private fun NamesOfAllahView() {
         ) {
             items(filteredNames, key = { it.number }) { item ->
                 Card(
+                    onClick = { selectedName = item },
                     shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("allah_name_card_${item.number}")
                 ) {
                     Column(
                         modifier = Modifier
@@ -653,6 +684,274 @@ private fun NamesOfAllahView() {
                             textAlign = TextAlign.Center,
                             lineHeight = 18.sp
                         )
+                        Text(
+                            text = "عرض الآيات ←",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    selectedName?.let { nameItem ->
+        AllahNameVersesBottomSheet(
+            nameItem = nameItem,
+            onDismiss = { selectedName = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AllahNameVersesBottomSheet(
+    nameItem: AllahNameItem,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var isLoading by remember(nameItem.number) { mutableStateOf(true) }
+    var matches by remember(nameItem.number) { mutableStateOf<List<QuranSearchMatch>>(emptyList()) }
+    var errorMsg by remember(nameItem.number) { mutableStateOf<String?>(null) }
+    var retryTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(nameItem.number, retryTick) {
+        isLoading = true
+        errorMsg = null
+        try {
+            val (_, list) = QuranNetworkClient.searchAllahNameVerses(nameItem.nameAr)
+            matches = list
+        } catch (_: Exception) {
+            errorMsg = "تعذر جلب الآيات الآن. تأكد من اتصالك بالإنترنت وحاول مجدداً."
+        } finally {
+            isLoading = false
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "الاسم رقم ${nameItem.number} من 99",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                        )
+                    }
+                    Text(
+                        text = nameItem.nameAr,
+                        fontFamily = AmiriFontFamily,
+                        fontSize = 42.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "المعنى والتدبّر",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = nameItem.meaningAr,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "ادعُ الله بهذا الاسم: «يا ${nameItem.nameAr}» بقلب موقن — ﴿وَلِلَّهِ الْأَسْمَاءُ الْحُسْنَىٰ فَادْعُوهُ بِهَا﴾",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "الآيات القرآنية التي ذُكر فيها الاسم",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!isLoading && matches.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "${matches.size} آية",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when {
+                isLoading -> {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator()
+                                Text(
+                                    text = "جاري البحث في القرآن الكريم عن اسم ${nameItem.nameAr}...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                errorMsg != null -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.WifiOff, contentDescription = null)
+                                Text(errorMsg.orEmpty(), textAlign = TextAlign.Center)
+                                Button(onClick = { retryTick++ }, modifier = Modifier.height(48.dp)) {
+                                    Text("إعادة المحاولة")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                matches.isEmpty() -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "هذا الاسم ثابت من السنة النبوية أو ورد بصيغة فعل/صفة مشتقة في القرآن الكريم؛ ومعناه: ${nameItem.meaningAr}. تأكد من اتصالك بالإنترنت لإظهار البحث المباشر.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    items(matches, key = { it.number }) { verse ->
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${verse.surah.name} • الآية ${verse.numberInSurah}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                val txt = "﴿${verse.text}﴾\n[${verse.surah.name} — الآية ${verse.numberInSurah}]"
+                                                clipboard.setText(AnnotatedString(txt))
+                                                Toast.makeText(context, "تم نسخ الآية", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "نسخ الآية",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val txt = "اسم الله ${nameItem.nameAr}: ${nameItem.meaningAr}\n\n﴿${verse.text}﴾\n[${verse.surah.name} — الآية ${verse.numberInSurah}]\n— من تطبيق سكينة"
+                                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, txt)
+                                                }
+                                                context.startActivity(Intent.createChooser(intent, "مشاركة الآية"))
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "مشاركة الآية",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "﴿${verse.text}﴾",
+                                    fontFamily = AmiriFontFamily,
+                                    fontSize = 21.sp,
+                                    lineHeight = 36.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -11,6 +11,7 @@ import com.example.data.remote.AlAdhanTimings
 import com.example.data.remote.MuezzinOption
 import com.example.data.remote.PrayerCityOption
 import com.example.data.remote.PrayerTimesClient
+import com.example.data.remote.SalawatAudioOption
 import com.example.notifications.SakinaAlarmScheduler
 import com.example.notifications.SmartRemindersStore
 import com.example.widget.SakinaWidgetStore
@@ -60,6 +61,9 @@ class PrayerAdhanViewModel : ViewModel() {
         }
         loadedCityId = city.id
         _gpsLocationLabel.value = null
+        if (context != null) {
+            com.example.location.LocationQiblaHelper.clearSavedLocation(context)
+        }
         _timingsState.value = UiState.Loading
         viewModelScope.launch {
             try {
@@ -107,7 +111,8 @@ class PrayerAdhanViewModel : ViewModel() {
         labelAr: String,
         context: Context,
         adhanEnabled: Boolean,
-        muezzinId: String
+        muezzinId: String,
+        method: Int = 5
     ) {
         loadedCityId = null
         _gpsLocationLabel.value = labelAr
@@ -117,7 +122,7 @@ class PrayerAdhanViewModel : ViewModel() {
                 val resp = PrayerTimesClient.api.getTimingsByCoordinates(
                     latitude = latitude,
                     longitude = longitude,
-                    method = 5
+                    method = method
                 )
                 val data = resp.data
                 if (data != null) {
@@ -162,6 +167,42 @@ class PrayerAdhanViewModel : ViewModel() {
     fun downloadMuezzinOffline(context: Context, muezzin: MuezzinOption) {
         viewModelScope.launch {
             OfflineAudioCache.downloadAdhan(context, muezzin)
+        }
+    }
+
+    fun downloadSalawatOffline(
+        context: Context,
+        reciter: SalawatAudioOption,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val ok = OfflineAudioCache.downloadSalawat(context, reciter)
+            onComplete?.invoke(ok)
+        }
+    }
+
+    fun exportMuezzinToDeviceDownloads(
+        context: Context,
+        muezzin: MuezzinOption,
+        onResult: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val file = OfflineAudioCache.getLocalAdhanFile(context, muezzin.id)
+                ?: run {
+                    val ok = OfflineAudioCache.downloadAdhan(context, muezzin)
+                    if (!ok) {
+                        onResult(false)
+                        return@launch
+                    }
+                    OfflineAudioCache.getLocalAdhanFile(context, muezzin.id)
+                }
+            if (file == null) {
+                onResult(false)
+                return@launch
+            }
+            val fileName = "adhan_${muezzin.id}.mp3"
+            val exported = OfflineAudioCache.exportAudioToDeviceDownloads(context, file, fileName)
+            onResult(exported)
         }
     }
 

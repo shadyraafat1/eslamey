@@ -27,13 +27,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.content.AdhkarFavoritesStore
 import com.example.data.content.AuthenticContent
 import com.example.ui.theme.AmiriFontFamily
 
@@ -42,8 +47,13 @@ fun KidsStoriesScreen(
     onClaimStoryReward: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val expandedStories = remember { mutableStateMapOf<String, Boolean>() }
-    val claimedStories = remember { mutableStateMapOf<String, Boolean>() }
+    val claimedStoryIds by AdhkarFavoritesStore.claimedStoryIds.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        AdhkarFavoritesStore.ensureLoaded(context)
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -75,7 +85,7 @@ fun KidsStoriesScreen(
 
         items(AuthenticContent.kidsProphetStories, key = { it.id }) { story ->
             val isExpanded = expandedStories[story.id] == true
-            val isClaimed = claimedStories[story.id] == true
+            val isClaimed = story.id in claimedStoryIds
 
             Card(
                 onClick = { expandedStories[story.id] = !isExpanded },
@@ -174,7 +184,7 @@ fun KidsStoriesScreen(
                         Button(
                             onClick = {
                                 if (!isClaimed) {
-                                    claimedStories[story.id] = true
+                                    AdhkarFavoritesStore.markStoryClaimed(context, story.id)
                                     onClaimStoryReward(story.rewardPoints.toLong())
                                 }
                             },

@@ -14,6 +14,8 @@ class SakinaAlarmReceiver : BroadcastReceiver() {
                 val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
                 val muezzinId = intent.getStringExtra(EXTRA_MUEZZIN_ID) ?: "alafasy"
                 AdhanPlaybackService.startAdhan(context.applicationContext, prayerName, muezzinId)
+                // Auto-advance all Home Screen widgets immediately on every Adhan
+                com.example.widget.SakinaWidgetStore.refreshNextPrayerFromSavedTimings(context.applicationContext)
                 // Keep rolling next-day prayer alarms armed automatically
                 SakinaAlarmScheduler.rescheduleAllFromSavedState(context.applicationContext)
             }
@@ -73,6 +75,26 @@ class SakinaAlarmReceiver : BroadcastReceiver() {
                 SakinaAlarmScheduler.rescheduleAllFromSavedState(context.applicationContext)
             }
 
+            ACTION_RAMADAN_SUHOOR -> {
+                SakinaNotificationHelper.showSunnahNotification(
+                    context = context,
+                    title = "وقت السحور المبارك (قبل الفجر بـ 30 دقيقة)",
+                    body = "«تَسَحَّرُوا فَإِنَّ فِي السَّحُورِ بَرَكَةً» — اغتنم وقت السحر بالاستغفار والدعاء قبل أذان الفجر.",
+                    notifId = 2020
+                )
+                SakinaAlarmScheduler.rescheduleAllFromSavedState(context.applicationContext)
+            }
+
+            ACTION_RAMADAN_IFTAR -> {
+                SakinaNotificationHelper.showSunnahNotification(
+                    context = context,
+                    title = "دعاء قبل الإفطار (قبل المغرب بـ 10 دقائق)",
+                    body = "للصائم دعوة لا تُرد عند فطره! ارفع يديك وردد: «اللهم إني أسألك برحمتك التي وسعت كل شيء أن تغفر لي».",
+                    notifId = 2021
+                )
+                SakinaAlarmScheduler.rescheduleAllFromSavedState(context.applicationContext)
+            }
+
             ACTION_SALAWAT_ALARM -> {
                 val intervalMinutes = intent.getIntExtra(EXTRA_INTERVAL_MINUTES, 30)
                 val voiceEnabled = intent.getBooleanExtra(EXTRA_VOICE_ENABLED, true)
@@ -104,6 +126,8 @@ class SakinaAlarmReceiver : BroadcastReceiver() {
         const val ACTION_EVENING_ADHKAR = "com.example.sakina.ACTION_EVENING_ADHKAR"
         const val ACTION_FRIDAY_KAHF = "com.example.sakina.ACTION_FRIDAY_KAHF"
         const val ACTION_FRIDAY_DUA = "com.example.sakina.ACTION_FRIDAY_DUA"
+        const val ACTION_RAMADAN_SUHOOR = "com.example.sakina.ACTION_RAMADAN_SUHOOR"
+        const val ACTION_RAMADAN_IFTAR = "com.example.sakina.ACTION_RAMADAN_IFTAR"
 
         const val EXTRA_PRAYER_NAME = "extra_prayer_name"
         const val EXTRA_MUEZZIN_ID = "extra_muezzin_id"

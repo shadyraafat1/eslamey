@@ -24,13 +24,22 @@ import kotlin.math.sqrt
 data class ResolvedUserLocation(
     val latitude: Double,
     val longitude: Double,
-    val labelAr: String
+    val labelAr: String,
+    val countryCode: String? = null,
+    val calculationMethod: Int = 5
 )
 
 object LocationQiblaHelper {
     // Exact coordinates of the Holy Kaaba, Makkah Al-Mukarramah
     private const val KAABA_LAT = 21.422487
     private const val KAABA_LNG = 39.826206
+
+    private const val PREFS_LOC = "sakina_saved_location"
+    private const val KEY_LAT = "lat"
+    private const val KEY_LNG = "lng"
+    private const val KEY_LABEL = "label_ar"
+    private const val KEY_COUNTRY = "country_code"
+    private const val KEY_METHOD = "calc_method"
 
     fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -42,6 +51,54 @@ object LocationQiblaHelper {
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
+    }
+
+    fun calculationMethodForCountry(countryCode: String?): Int {
+        return when (countryCode?.uppercase(Locale.US)) {
+            "EG", "SD", "LY" -> 5 // Egyptian General Authority of Survey
+            "SA", "YE", "BH", "OM" -> 4 // Umm Al-Qura University, Makkah
+            "KW" -> 9 // Kuwait
+            "QA" -> 10 // Qatar
+            "AE" -> 16 // Dubai
+            "MA" -> 21 // Morocco
+            "DZ" -> 19 // Algeria
+            "TN" -> 18 // Tunisia
+            "TR" -> 13 // Diyanet, Turkey
+            "US", "CA" -> 2 // ISNA
+            else -> 3 // Muslim World League
+        }
+    }
+
+    fun saveResolvedLocation(context: Context, loc: ResolvedUserLocation) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_LAT, loc.latitude.toString())
+            .putString(KEY_LNG, loc.longitude.toString())
+            .putString(KEY_LABEL, loc.labelAr)
+            .putString(KEY_COUNTRY, loc.countryCode.orEmpty())
+            .putInt(KEY_METHOD, loc.calculationMethod)
+            .apply()
+    }
+
+    fun loadSavedLocation(context: Context): ResolvedUserLocation? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        val lat = prefs.getString(KEY_LAT, null)?.toDoubleOrNull() ?: return null
+        val lng = prefs.getString(KEY_LNG, null)?.toDoubleOrNull() ?: return null
+        val label = prefs.getString(KEY_LABEL, null) ?: return null
+        val country = prefs.getString(KEY_COUNTRY, null)?.takeIf { it.isNotBlank() }
+        val method = prefs.getInt(KEY_METHOD, calculationMethodForCountry(country))
+        return ResolvedUserLocation(
+            latitude = lat,
+            longitude = lng,
+            labelAr = label,
+            countryCode = country,
+            calculationMethod = method
+        )
+    }
+
+    fun clearSavedLocation(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_LOC, Context.MODE_PRIVATE)
+        prefs.edit().clear().apply()
     }
 
     /**
@@ -136,35 +193,42 @@ object LocationQiblaHelper {
         }
 
         val finalLoc = freshLocation ?: bestLastKnown ?: return null
-        val label = reverseGeocodeCityAr(context, finalLoc.latitude, finalLoc.longitude)
-        return ResolvedUserLocation(
+        val (label, countryCode) = reverseGeocodeCityAndCountryAr(context, finalLoc.latitude, finalLoc.longitude)
+        val method = calculationMethodForCountry(countryCode)
+        val resolved = ResolvedUserLocation(
             latitude = finalLoc.latitude,
             longitude = finalLoc.longitude,
-            labelAr = label
+            labelAr = label,
+            countryCode = countryCode,
+            calculationMethod = method
         )
+        saveResolvedLocation(context, resolved)
+        return resolved
     }
 
     @Suppress("DEPRECATION")
-    private suspend fun reverseGeocodeCityAr(
+    private suspend fun reverseGeocodeCityAndCountryAr(
         context: Context,
         latitude: Double,
         longitude: Double
-    ): String = withContext(Dispatchers.IO) {
+    ): Pair<String, String?> = withContext(Dispatchers.IO) {
         try {
-            if (!Geocoder.isPresent()) return@withContext "موقعك الحالي (GPS)"
+            if (!Geocoder.isPresent()) return@withContext Pair("موقعك الحالي (GPS)", null)
             val geocoder = Geocoder(context, Locale("ar"))
             val addresses = geocoder.getFromLocation(latitude, longitude, 1)
             val addr = addresses?.firstOrNull()
             val city = addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea
             val country = addr?.countryName
-            when {
+            val code = addr?.countryCode
+            val label = when {
                 !city.isNullOrBlank() && !country.isNullOrBlank() -> "$city، $country"
                 !city.isNullOrBlank() -> city
                 !country.isNullOrBlank() -> country
                 else -> "موقعك الحالي (GPS)"
             }
+            Pair(label, code)
         } catch (_: Exception) {
-            "موقعك الحالي (GPS)"
+            Pair("موقعك الحالي (GPS)", null)
         }
     }
 }

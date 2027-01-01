@@ -23,6 +23,9 @@ data class AudioPlayerState(
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val isPlayingOffline: Boolean = false,
+    val sleepTimerRemainingSec: Int = 0,
+    val stopAfterCurrentSurah: Boolean = false,
     val errorMessage: String? = null
 )
 

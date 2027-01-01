@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -61,8 +62,10 @@ import com.example.data.model.UserPersona
 import com.example.data.model.UserProfile
 import com.example.data.remote.PrayerTimesClient
 import com.example.data.repository.SakinaRepository
+import com.example.location.LocationQiblaHelper
 import com.example.notifications.SakinaNotificationHelper
 import com.example.ui.components.InAppReminderBanner
+import com.example.ui.components.MiniQuranPlayerBar
 import com.example.ui.components.MoodResponseDialog
 import com.example.ui.components.ParentalLockDialog
 import com.example.ui.components.SettingsDialog
@@ -77,6 +80,7 @@ import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PrayerAdhanScreen
 import com.example.ui.screens.QiblaCompassScreen
 import com.example.ui.screens.QuranScreen
+import com.example.ui.screens.RamadanScreen
 import com.example.ui.screens.WeeklyInsightsScreen
 import com.example.ui.screens.WhyWePrayScreen
 import com.example.ui.screens.WidgetThemesScreen
@@ -97,9 +101,29 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SakinaNotificationHelper.ensureChannels(this)
+        handleIncomingIntent(intent)
         setContent {
             SakinaRoot()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val target = intent?.getStringExtra(EXTRA_OPEN_TAB)
+        if (!target.isNullOrBlank()) {
+            pendingOpenTab.value = target
+            intent.removeExtra(EXTRA_OPEN_TAB)
+        }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+        val pendingOpenTab = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     }
 }
 
@@ -180,6 +204,8 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
     val nextPrayerCountdown by prayerAdhanViewModel.countdown.collectAsStateWithLifecycle()
     val prayerTimingsState by prayerAdhanViewModel.timingsState.collectAsStateWithLifecycle()
     val gpsLocationLabel by prayerAdhanViewModel.gpsLocationLabel.collectAsStateWithLifecycle()
+    val quranAudioState by quranViewModel.audioState.collectAsStateWithLifecycle()
+    val requestedTab by MainActivity.pendingOpenTab.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -249,6 +275,7 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                 var showWidgetThemes by remember { mutableStateOf(false) }
                 var showQiblaCompass by remember { mutableStateOf(false) }
                 var showWeeklyInsights by remember { mutableStateOf(false) }
+                var showRamadanHub by remember { mutableStateOf(false) }
                 var showSettingsDialog by remember { mutableStateOf(false) }
                 var showParentalLock by remember { mutableStateOf(false) }
 
@@ -258,15 +285,76 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                     }
                 }
 
-                // Fetch real prayer timings whenever the user's selected city changes
+                LaunchedEffect(requestedTab) {
+                    when (requestedTab) {
+                        "quran" -> {
+                            showEmergencyRescue = false
+                            showWhyWePray = false
+                            showPrayerAdhan = false
+                            showWidgetThemes = false
+                            showQiblaCompass = false
+                            showWeeklyInsights = false
+                            showRamadanHub = false
+                            currentTab = SakinaTab.QURAN
+                            MainActivity.pendingOpenTab.value = null
+                        }
+                        "ramadan" -> {
+                            showEmergencyRescue = false
+                            showWhyWePray = false
+                            showPrayerAdhan = false
+                            showWidgetThemes = false
+                            showQiblaCompass = false
+                            showWeeklyInsights = false
+                            showRamadanHub = true
+                            MainActivity.pendingOpenTab.value = null
+                        }
+                    }
+                }
+
+                // Auto-restore saved GPS country/city OR silently fetch current country if permitted;
+                // otherwise fall back to the user's selected city.
                 LaunchedEffect(profile.prayerCityId) {
-                    val city = PrayerTimesClient.cityById(profile.prayerCityId)
-                    prayerAdhanViewModel.loadTimingsForCity(
-                        city = city,
-                        context = context,
-                        adhanEnabled = profile.adhanNotificationsEnabled,
-                        muezzinId = profile.selectedMuezzinId
-                    )
+                    val savedGps = LocationQiblaHelper.loadSavedLocation(context)
+                    if (savedGps != null) {
+                        prayerAdhanViewModel.loadTimingsForCoordinates(
+                            latitude = savedGps.latitude,
+                            longitude = savedGps.longitude,
+                            labelAr = savedGps.labelAr,
+                            context = context,
+                            adhanEnabled = profile.adhanNotificationsEnabled,
+                            muezzinId = profile.selectedMuezzinId,
+                            method = savedGps.calculationMethod
+                        )
+                    } else if (LocationQiblaHelper.hasLocationPermission(context)) {
+                        val detected = LocationQiblaHelper.fetchCurrentLocation(context)
+                        if (detected != null) {
+                            prayerAdhanViewModel.loadTimingsForCoordinates(
+                                latitude = detected.latitude,
+                                longitude = detected.longitude,
+                                labelAr = detected.labelAr,
+                                context = context,
+                                adhanEnabled = profile.adhanNotificationsEnabled,
+                                muezzinId = profile.selectedMuezzinId,
+                                method = detected.calculationMethod
+                            )
+                        } else {
+                            val city = PrayerTimesClient.cityById(profile.prayerCityId)
+                            prayerAdhanViewModel.loadTimingsForCity(
+                                city = city,
+                                context = context,
+                                adhanEnabled = profile.adhanNotificationsEnabled,
+                                muezzinId = profile.selectedMuezzinId
+                            )
+                        }
+                    } else {
+                        val city = PrayerTimesClient.cityById(profile.prayerCityId)
+                        prayerAdhanViewModel.loadTimingsForCity(
+                            city = city,
+                            context = context,
+                            adhanEnabled = profile.adhanNotificationsEnabled,
+                            muezzinId = profile.selectedMuezzinId
+                        )
+                    }
                 }
 
                 // Automatically keep device AlarmManager schedules synced with user preferences
@@ -343,7 +431,8 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                                         labelAr = loc.labelAr,
                                         context = context,
                                         adhanEnabled = profile.adhanNotificationsEnabled,
-                                        muezzinId = profile.selectedMuezzinId
+                                        muezzinId = profile.selectedMuezzinId,
+                                        method = loc.calculationMethod
                                     )
                                 },
                                 onBack = { showQiblaCompass = false }
@@ -357,6 +446,17 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                                 moods = moods,
                                 habitPlans = habitPlans,
                                 onBack = { showWeeklyInsights = false }
+                            )
+                        }
+
+                        showRamadanHub -> {
+                            val city = remember(profile.prayerCityId) {
+                                PrayerTimesClient.cityById(profile.prayerCityId)
+                            }
+                            RamadanScreen(
+                                timings = (prayerTimingsState as? UiState.Success)?.data?.timings,
+                                cityNameAr = gpsLocationLabel ?: city.nameAr,
+                                onBack = { showRamadanHub = false }
                             )
                         }
 
@@ -428,17 +528,27 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                                     )
                                 },
                                 bottomBar = {
-                                    NavigationBar {
-                                        tabs.forEach { tab ->
-                                            val label = if (tab == SakinaTab.HOME && persona == UserPersona.KIDS) "شجرتي" else tab.labelAr
-                                            val icon = if (tab == SakinaTab.HOME && persona == UserPersona.KIDS) Icons.Rounded.Park else tab.icon
-                                            NavigationBarItem(
-                                                selected = currentTab == tab,
-                                                onClick = { currentTab = tab },
-                                                icon = { Icon(icon, contentDescription = label) },
-                                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                            )
+                                    Column {
+                                        MiniQuranPlayerBar(
+                                            audioState = quranAudioState,
+                                            visible = currentTab != SakinaTab.QURAN,
+                                            onOpenQuranTab = { currentTab = SakinaTab.QURAN },
+                                            onTogglePlayPause = { quranViewModel.togglePlayPause(context) },
+                                            onNextSurah = { quranViewModel.playNextSurah(context) },
+                                            onClose = { quranViewModel.stopBackgroundPlayback(context) }
+                                        )
+                                        NavigationBar {
+                                            tabs.forEach { tab ->
+                                                val label = if (tab == SakinaTab.HOME && persona == UserPersona.KIDS) "شجرتي" else tab.labelAr
+                                                val icon = if (tab == SakinaTab.HOME && persona == UserPersona.KIDS) Icons.Rounded.Park else tab.icon
+                                                NavigationBarItem(
+                                                    selected = currentTab == tab,
+                                                    onClick = { currentTab = tab },
+                                                    icon = { Icon(icon, contentDescription = label) },
+                                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                                )
+                                            }
                                         }
                                     }
                                 },
@@ -466,6 +576,7 @@ private fun SakinaAuthenticatedApp(currentUserId: String) {
                                             onOpenWidgetThemes = { showWidgetThemes = true },
                                             onOpenQiblaCompass = { showQiblaCompass = true },
                                             onOpenWeeklyInsights = { showWeeklyInsights = true },
+                                            onOpenRamadanHub = { showRamadanHub = true },
                                             onAwardKidsDeed = { pts ->
                                                 sakinaViewModel.awardGoodDeedPoints(pts)
                                             }

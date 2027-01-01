@@ -1,6 +1,8 @@
 package com.example.data.remote
 
 import com.example.data.model.Mp3QuranRecitersResponse
+import com.example.data.model.QuranSearchMatch
+import com.example.data.model.QuranSearchResponse
 import com.example.data.model.ReciterOption
 import com.example.data.model.SurahDetailResponse
 import com.example.data.model.SurahListResponse
@@ -23,6 +25,9 @@ interface AlQuranCloudApi {
 
     @GET("surah/{number}/ar.muyassar")
     suspend fun getSurahTafsirMuyassar(@Path("number") surahNumber: Int): SurahDetailResponse
+
+    @GET("search/{keyword}/all/quran-simple-clean")
+    suspend fun searchQuranVerses(@Path("keyword") keyword: String): QuranSearchResponse
 }
 
 interface Mp3QuranApi {
@@ -121,5 +126,81 @@ object QuranNetworkClient {
         } catch (_: Exception) {
             defaultReciters
         }
+    }
+
+    private val arabicDiacriticsRegex = Regex("[\u064B-\u065F\u0670\u06D6-\u06ED]")
+
+    private val specialNameSearchKeywords = mapOf(
+        "مالك الملك" to listOf("مالك الملك"),
+        "ذو الجلال والإكرام" to listOf("ذو الجلال", "ذي الجلال"),
+        "المحصي" to listOf("أحصاه", "احصاه"),
+        "الرشيد" to listOf("رشد"),
+        "الباعث" to listOf("يبعث", "بعثناهم"),
+        "المحيي" to listOf("يحيي"),
+        "المميت" to listOf("يميت"),
+        "المعز" to listOf("تعز", "العزة"),
+        "المذل" to listOf("تذل"),
+        "القابض" to listOf("يقبض"),
+        "الباسط" to listOf("يبسط"),
+        "الخافض" to listOf("خافضة"),
+        "الرافع" to listOf("رافعك", "يرفع"),
+        "المقدم" to listOf("قدم"),
+        "المؤخر" to listOf("يؤخر"),
+        "الجليل" to listOf("الجلال"),
+        "الماجد" to listOf("المجيد"),
+        "الواجد" to listOf("وجد"),
+        "المنتقم" to listOf("منتقمون", "انتقام"),
+        "المقسط" to listOf("المقسطين", "القسط"),
+        "المغني" to listOf("أغنى", "يغني"),
+        "المانع" to listOf("يمنعون", "مانعتهم"),
+        "الضار" to listOf("ضار"),
+        "النافع" to listOf("ينفع"),
+        "الباقي" to listOf("يبقى", "باق"),
+        "الصبور" to listOf("الصابرين")
+    )
+
+    fun normalizeArabicNameForSearch(rawName: String): String {
+        return rawName
+            .replace(arabicDiacriticsRegex, "")
+            .replace("ٱ", "ا")
+            .replace("أ", "ا")
+            .replace("إ", "ا")
+            .replace("آ", "ا")
+            .trim()
+    }
+
+    /**
+     * Fetches authentic Quranic verses mentioning an Attribute/Name of Allah from AlQuran Cloud.
+     * Falls back cleanly to alternate morphological roots when a name appears in verb form.
+     */
+    suspend fun searchAllahNameVerses(rawName: String): Pair<Int, List<QuranSearchMatch>> {
+        val clean = normalizeArabicNameForSearch(rawName)
+        val candidates = mutableListOf<String>()
+        candidates.add(clean)
+        // Add stripped-AL variant if needed (e.g. "الرحمن" -> "رحمن")
+        if (clean.startsWith("ال") && clean.length > 4) {
+            candidates.add(clean.removePrefix("ال"))
+        }
+        specialNameSearchKeywords[clean]?.let { candidates.addAll(it) }
+
+        val distinctMatches = LinkedHashMap<Int, QuranSearchMatch>()
+        var totalCount = 0
+        for (kw in candidates.distinct()) {
+            try {
+                val resp = alQuranApi.searchQuranVerses(kw)
+                val matches = resp.data?.matches.orEmpty()
+                if (matches.isNotEmpty()) {
+                    if (totalCount == 0) totalCount = resp.data?.count ?: matches.size
+                    matches.forEach { m -> distinctMatches.putIfAbsent(m.number, m) }
+                    // Stop at first strong exact match batch so results remain strictly relevant
+                    if (distinctMatches.size >= 1) {
+                        return Pair(distinctMatches.size, distinctMatches.values.toList())
+                    }
+                }
+            } catch (_: Exception) {
+                // Continue trying alternate keyword or surface error if all fail
+            }
+        }
+        return Pair(0, emptyList())
     }
 }

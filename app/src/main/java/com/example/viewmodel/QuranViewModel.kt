@@ -5,8 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.audio.AudioPlayerState
 import com.example.data.audio.OfflineAudioCache
-import com.example.data.audio.QuranAudioPlayer
+import com.example.data.audio.OfflineQuranTextCache
 import com.example.data.audio.QuranBookmark
+import com.example.data.audio.QuranPlaybackService
 import com.example.data.model.ReciterOption
 import com.example.data.model.SurahDetail
 import com.example.data.model.SurahSummary
@@ -30,8 +31,9 @@ data class KhatmProjection(
 
 class QuranViewModel : ViewModel() {
 
-    private val audioPlayer = QuranAudioPlayer(viewModelScope)
-    val audioState: StateFlow<AudioPlayerState> = audioPlayer.state
+    // Directly mirrors the foreground QuranPlaybackService so playback continues
+    // smoothly with the screen off or app minimized.
+    val audioState: StateFlow<AudioPlayerState> = QuranPlaybackService.state
 
     private val _surahsState = MutableStateFlow<UiState<List<SurahSummary>>>(UiState.Loading)
     val surahsState: StateFlow<UiState<List<SurahSummary>>> = _surahsState.asStateFlow()
@@ -58,7 +60,10 @@ class QuranViewModel : ViewModel() {
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     val downloadingKeys: StateFlow<Set<String>> = OfflineAudioCache.downloadingKeys
+    val downloadProgress: StateFlow<Map<String, Int>> = OfflineAudioCache.downloadProgress
     val downloadedKeys: StateFlow<Set<String>> = OfflineAudioCache.downloadedKeys
+    val offlineBytesTotal: StateFlow<Long> = OfflineAudioCache.offlineBytesTotal
+    val cachedTextSurahs: StateFlow<Set<Int>> = OfflineQuranTextCache.cachedSurahNumbers
     val bookmark: StateFlow<QuranBookmark?> = OfflineAudioCache.bookmark
 
     init {
@@ -68,6 +73,7 @@ class QuranViewModel : ViewModel() {
 
     fun syncOfflineIndex(context: Context) {
         OfflineAudioCache.refreshIndex(context)
+        OfflineQuranTextCache.refreshIndex(context)
     }
 
     fun loadSurahs() {
@@ -77,6 +83,9 @@ class QuranViewModel : ViewModel() {
                 val response = QuranNetworkClient.alQuranApi.getAllSurahs()
                 if (response.data.isNotEmpty()) {
                     _surahsState.value = UiState.Success(response.data)
+                    QuranPlaybackService.updateSurahNamesCatalog(
+                        response.data.associate { it.number to it.name }
+                    )
                 } else {
                     _surahsState.value = UiState.Error("لم يتم العثور على قائمة السور حالياً.")
                 }
@@ -92,10 +101,7 @@ class QuranViewModel : ViewModel() {
         viewModelScope.launch {
             val liveList = QuranNetworkClient.fetchLiveReciters()
             _reciters.value = liveList
-            val currentId = audioState.value.selectedReciter.id
-            liveList.firstOrNull { it.id == currentId }?.let { updated ->
-                audioPlayer.updateReciter(updated, replayIfActive = false)
-            }
+            QuranPlaybackService.updateRecitersCatalog(liveList)
         }
     }
 
@@ -103,7 +109,7 @@ class QuranViewModel : ViewModel() {
         _searchQuery.value = query
     }
 
-    fun openSurah(surahNumber: Int) {
+    fun openSurah(surahNumber: Int, context: Context? = null) {
         _selectedSurahState.value = UiState.Loading
         if (tafsirLoadedForSurah != surahNumber) {
             _tafsirByAyah.value = emptyMap()
@@ -116,18 +122,29 @@ class QuranViewModel : ViewModel() {
                 val detail = response.data
                 if (detail != null) {
                     _selectedSurahState.value = UiState.Success(detail)
+                    context?.let { OfflineQuranTextCache.saveSurah(it.applicationContext, detail) }
                 } else {
-                    _selectedSurahState.value = UiState.Error("تعذر تحميل آيات السورة.")
+                    val cached = context?.let { OfflineQuranTextCache.loadSurah(it.applicationContext, surahNumber) }
+                    if (cached != null) {
+                        _selectedSurahState.value = UiState.Success(cached)
+                    } else {
+                        _selectedSurahState.value = UiState.Error("تعذر تحميل آيات السورة.")
+                    }
                 }
             } catch (_: Exception) {
-                _selectedSurahState.value = UiState.Error(
-                    "تعذر تحميل نص السورة بالرسم العثماني. يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً."
-                )
+                val cached = context?.let { OfflineQuranTextCache.loadSurah(it.applicationContext, surahNumber) }
+                if (cached != null) {
+                    _selectedSurahState.value = UiState.Success(cached)
+                } else {
+                    _selectedSurahState.value = UiState.Error(
+                        "تعذر تحميل نص السورة بالرسم العثماني. يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً."
+                    )
+                }
             }
         }
     }
 
-    fun ensureTafsirLoaded(surahNumber: Int) {
+    fun ensureTafsirLoaded(surahNumber: Int, context: Context? = null) {
         if (tafsirLoadedForSurah == surahNumber && _tafsirByAyah.value.isNotEmpty()) return
         if (_isLoadingTafsir.value) return
         _isLoadingTafsir.value = true
@@ -137,13 +154,27 @@ class QuranViewModel : ViewModel() {
                 val resp = QuranNetworkClient.alQuranApi.getSurahTafsirMuyassar(surahNumber)
                 val ayahs = resp.data?.ayahs.orEmpty()
                 if (ayahs.isNotEmpty()) {
-                    _tafsirByAyah.value = ayahs.associate { it.numberInSurah to it.text }
+                    val map = ayahs.associate { it.numberInSurah to it.text }
+                    _tafsirByAyah.value = map
                     tafsirLoadedForSurah = surahNumber
+                    context?.let { OfflineQuranTextCache.saveTafsir(it.applicationContext, surahNumber, map) }
                 } else {
-                    _tafsirError.value = "تعذر جلب التفسير الميسّر لهذه السورة حالياً."
+                    val cached = context?.let { OfflineQuranTextCache.loadTafsir(it.applicationContext, surahNumber) }
+                    if (cached != null) {
+                        _tafsirByAyah.value = cached
+                        tafsirLoadedForSurah = surahNumber
+                    } else {
+                        _tafsirError.value = "تعذر جلب التفسير الميسّر لهذه السورة حالياً."
+                    }
                 }
             } catch (_: Exception) {
-                _tafsirError.value = "يتطلب التفسير الميسّر اتصالاً بالإنترنت."
+                val cached = context?.let { OfflineQuranTextCache.loadTafsir(it.applicationContext, surahNumber) }
+                if (cached != null) {
+                    _tafsirByAyah.value = cached
+                    tafsirLoadedForSurah = surahNumber
+                } else {
+                    _tafsirError.value = "يتطلب التفسير الميسّر اتصالاً بالإنترنت (سيُحفظ تلقائياً بعد أول فتح)."
+                }
             } finally {
                 _isLoadingTafsir.value = false
             }
@@ -162,10 +193,47 @@ class QuranViewModel : ViewModel() {
         )
     }
 
-    fun downloadSurahOffline(context: Context, surahNumber: Int) {
+    fun downloadSurahOffline(
+        context: Context,
+        surahNumber: Int,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
         val reciter = audioState.value.selectedReciter
         viewModelScope.launch {
-            OfflineAudioCache.downloadSurah(context, reciter, surahNumber)
+            val ok = OfflineAudioCache.downloadSurah(context, reciter, surahNumber)
+            onComplete?.invoke(ok)
+        }
+    }
+
+    fun deleteDownloadedSurah(context: Context, surahNumber: Int) {
+        val reciter = audioState.value.selectedReciter
+        OfflineAudioCache.deleteSurah(context, reciter.id, surahNumber)
+    }
+
+    fun exportSurahToDeviceDownloads(
+        context: Context,
+        surahNumber: Int,
+        surahName: String,
+        onResult: (Boolean) -> Unit
+    ) {
+        val reciter = audioState.value.selectedReciter
+        viewModelScope.launch {
+            val file = OfflineAudioCache.getLocalSurahFile(context, reciter.id, surahNumber)
+                ?: run {
+                    val ok = OfflineAudioCache.downloadSurah(context, reciter, surahNumber)
+                    if (!ok) {
+                        onResult(false)
+                        return@launch
+                    }
+                    OfflineAudioCache.getLocalSurahFile(context, reciter.id, surahNumber)
+                }
+            if (file == null) {
+                onResult(false)
+                return@launch
+            }
+            val fileName = "${surahNumber.toString().padStart(3, '0')}_${reciter.id}.mp3"
+            val exported = OfflineAudioCache.exportAudioToDeviceDownloads(context, file, fileName)
+            onResult(exported)
         }
     }
 
@@ -173,52 +241,37 @@ class QuranViewModel : ViewModel() {
         _selectedSurahState.value = null
     }
 
-    fun selectReciter(reciter: ReciterOption) {
-        audioPlayer.updateReciter(reciter, replayIfActive = audioState.value.isPlaying)
+    fun selectReciter(context: Context, reciter: ReciterOption) {
+        QuranPlaybackService.selectReciter(context, reciter, replayIfActive = audioState.value.isPlaying)
     }
 
     fun playSurah(context: Context, surahNumber: Int, surahName: String) {
         val reciter = audioState.value.selectedReciter
-        val localFile = OfflineAudioCache.getLocalSurahFile(context, reciter.id, surahNumber)
-        audioPlayer.playSurah(
-            surahNumber = surahNumber,
-            surahName = surahName,
-            reciter = reciter,
-            localFilePath = localFile?.absolutePath
-        )
+        QuranPlaybackService.playSurah(context, surahNumber, surahName, reciter.id)
     }
 
-    fun togglePlayPause() {
-        audioPlayer.togglePlayPause()
+    fun togglePlayPause(context: Context) {
+        QuranPlaybackService.togglePlayPause(context)
     }
 
-    fun seekTo(positionMs: Long) {
-        audioPlayer.seekTo(positionMs)
+    fun seekTo(context: Context, positionMs: Long) {
+        QuranPlaybackService.seekTo(context, positionMs)
     }
 
     fun playNextSurah(context: Context) {
-        val current = audioState.value.currentSurahNumber
-        val nextNum = if (current >= 114) 1 else current + 1
-        val nextName = findSurahName(nextNum)
-        playSurah(context, nextNum, nextName)
-        if (_selectedSurahState.value != null) {
-            openSurah(nextNum)
-        }
+        QuranPlaybackService.playNext(context)
     }
 
     fun playPreviousSurah(context: Context) {
-        val current = audioState.value.currentSurahNumber
-        val prevNum = if (current <= 1) 114 else current - 1
-        val prevName = findSurahName(prevNum)
-        playSurah(context, prevNum, prevName)
-        if (_selectedSurahState.value != null) {
-            openSurah(prevNum)
-        }
+        QuranPlaybackService.playPrevious(context)
     }
 
-    private fun findSurahName(number: Int): String {
-        val list = (_surahsState.value as? UiState.Success)?.data.orEmpty()
-        return list.firstOrNull { it.number == number }?.name ?: "سورة رقم $number"
+    fun setSleepTimer(context: Context, minutes: Int) {
+        QuranPlaybackService.setSleepTimer(context, minutes)
+    }
+
+    fun stopBackgroundPlayback(context: Context) {
+        QuranPlaybackService.stop(context)
     }
 
     fun calculateKhatmProjection(minutesPerDay: Int, pagesCompleted: Int): KhatmProjection {
@@ -234,10 +287,5 @@ class QuranViewModel : ViewModel() {
             estimatedDays = daysNeeded,
             expectedCompletionDateAr = if (remaining == 0) "أتممت الختمة بحمد الله!" else formatter.format(cal.time)
         )
-    }
-
-    override fun onCleared() {
-        super.onCleared()
-        audioPlayer.release()
     }
 }

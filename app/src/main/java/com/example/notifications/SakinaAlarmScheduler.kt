@@ -33,6 +33,8 @@ object SakinaAlarmScheduler {
     private const val REQ_CODE_EVENING_ADHKAR = 4202
     private const val REQ_CODE_FRIDAY_KAHF = 4203
     private const val REQ_CODE_FRIDAY_DUA = 4204
+    private const val REQ_CODE_RAMADAN_SUHOOR = 4205
+    private const val REQ_CODE_RAMADAN_IFTAR = 4206
 
     fun schedulePrayerAlarms(
         context: Context,
@@ -149,6 +151,47 @@ object SakinaAlarmScheduler {
         } else {
             cancelPending(context, alarmManager, REQ_CODE_FRIDAY_KAHF, SakinaAlarmReceiver.ACTION_FRIDAY_KAHF)
             cancelPending(context, alarmManager, REQ_CODE_FRIDAY_DUA, SakinaAlarmReceiver.ACTION_FRIDAY_DUA)
+        }
+
+        val now = System.currentTimeMillis()
+        if (config.ramadanSuhoorEnabled && timings != null) {
+            val fajrMillis = parseNextTriggerMillis(timings.fajr, now)
+            if (fajrMillis != null) {
+                val suhoorAt = fajrMillis - 30 * 60_000L
+                val triggerAt = if (suhoorAt > now) suhoorAt else suhoorAt + 24 * 60 * 60_000L
+                val intent = Intent(context, SakinaAlarmReceiver::class.java).apply {
+                    action = SakinaAlarmReceiver.ACTION_RAMADAN_SUHOOR
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    REQ_CODE_RAMADAN_SUHOOR,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                scheduleSafe(alarmManager, triggerAt, pending)
+            }
+        } else {
+            cancelPending(context, alarmManager, REQ_CODE_RAMADAN_SUHOOR, SakinaAlarmReceiver.ACTION_RAMADAN_SUHOOR)
+        }
+
+        if (config.ramadanIftarEnabled && timings != null) {
+            val maghribMillis = parseNextTriggerMillis(timings.maghrib, now)
+            if (maghribMillis != null) {
+                val iftarAt = maghribMillis - 10 * 60_000L
+                val triggerAt = if (iftarAt > now) iftarAt else iftarAt + 24 * 60 * 60_000L
+                val intent = Intent(context, SakinaAlarmReceiver::class.java).apply {
+                    action = SakinaAlarmReceiver.ACTION_RAMADAN_IFTAR
+                }
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    REQ_CODE_RAMADAN_IFTAR,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                scheduleSafe(alarmManager, triggerAt, pending)
+            }
+        } else {
+            cancelPending(context, alarmManager, REQ_CODE_RAMADAN_IFTAR, SakinaAlarmReceiver.ACTION_RAMADAN_IFTAR)
         }
     }
 

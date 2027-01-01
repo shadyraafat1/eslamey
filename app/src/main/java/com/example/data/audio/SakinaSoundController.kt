@@ -3,6 +3,7 @@ package com.example.data.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.PowerManager
 import com.example.data.remote.MuezzinOption
 import com.example.data.remote.PrayerTimesClient
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,9 +27,32 @@ data class AdhanPlaybackState(
  */
 object SakinaSoundController {
     private var mediaPlayer: MediaPlayer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     private val _state = MutableStateFlow(AdhanPlaybackState())
     val state: StateFlow<AdhanPlaybackState> = _state.asStateFlow()
+
+    private fun acquireBriefWakeLock(context: Context) {
+        try {
+            if (wakeLock == null) {
+                val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sakina:salawat_playback_lock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(45_000L)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+    }
 
     fun previewOrPlayAdhan(context: Context, muezzin: MuezzinOption) {
         val current = _state.value
@@ -105,11 +129,19 @@ object SakinaSoundController {
 
         val reciter = PrayerTimesClient.salawatByIndex(safeIndex)
         stopAllAudio()
+        acquireBriefWakeLock(context)
+        val localFile = OfflineAudioCache.getLocalSalawatFile(context, reciter.id)
+        val dataSource = localFile?.absolutePath ?: reciter.audioUrl
+
         _state.update {
             it.copy(
                 playingSalawatIndex = safeIndex,
                 isLoadingSalawat = true,
-                statusMessage = "جاري تحميل تلاوة آية الصلاة على النبي ﷺ بصوت ${reciter.reciterNameAr}..."
+                statusMessage = if (localFile != null) {
+                    "جاري تشغيل تلاوة آية الصلاة على النبي ﷺ (بدون إنترنت) • ${reciter.reciterNameAr}"
+                } else {
+                    "جاري تحميل تلاوة آية الصلاة على النبي ﷺ بصوت ${reciter.reciterNameAr}..."
+                }
             )
         }
 
@@ -121,14 +153,19 @@ object SakinaSoundController {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(reciter.audioUrl)
+                setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setDataSource(dataSource)
                 setOnPreparedListener { player ->
                     player.start()
                     _state.update {
                         it.copy(
                             playingSalawatIndex = safeIndex,
                             isLoadingSalawat = false,
-                            statusMessage = "تلاوة آية الصلاة على النبي ﷺ • ${reciter.reciterNameAr}"
+                            statusMessage = if (localFile != null) {
+                                "تلاوة آية الصلاة على النبي ﷺ (بدون إنترنت) • ${reciter.reciterNameAr}"
+                            } else {
+                                "تلاوة آية الصلاة على النبي ﷺ • ${reciter.reciterNameAr}"
+                            }
                         )
                     }
                 }
@@ -139,7 +176,7 @@ object SakinaSoundController {
                     stopAllAudio()
                     _state.update {
                         it.copy(
-                            statusMessage = "تعذر تحميل التلاوة حالياً؛ وصل إشعار التذكير بدون صوت لعدم توفر الإنترنت."
+                            statusMessage = "تعذر تشغيل التلاوة حالياً؛ وصل إشعار التذكير بدون صوت لعدم توفر الإنترنت. احفظ الصوت محلياً ليعمل أوفلاين!"
                         )
                     }
                     true
@@ -151,7 +188,7 @@ object SakinaSoundController {
             stopAllAudio()
             _state.update {
                 it.copy(
-                    statusMessage = "تعذر تحميل التلاوة حالياً؛ وصل إشعار التذكير بدون صوت."
+                    statusMessage = "تعذر تشغيل التلاوة حالياً؛ وصل إشعار التذكير بدون صوت."
                 )
             }
         }
@@ -173,6 +210,7 @@ object SakinaSoundController {
             }
         }
         mediaPlayer = null
+        releaseWakeLock()
         _state.update {
             it.copy(
                 playingMuezzinId = null,

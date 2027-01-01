@@ -44,6 +44,7 @@ class SakinaHomeWidgetProvider : AppWidgetProvider() {
             }
             SakinaCompactWidgetProvider.updateAllWidgets(context)
             SakinaAyahWidgetProvider.updateAllWidgets(context)
+            SakinaRamadanWidgetProvider.updateAllWidgets(context)
         }
 
         fun requestPinWidget(context: Context): Boolean {

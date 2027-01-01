@@ -10,7 +10,9 @@ data class SmartRemindersConfig(
     val prePrayerEnabled: Boolean = true,
     val morningAdhkarEnabled: Boolean = true,
     val eveningAdhkarEnabled: Boolean = true,
-    val fridaySunnahEnabled: Boolean = true
+    val fridaySunnahEnabled: Boolean = true,
+    val ramadanSuhoorEnabled: Boolean = false,
+    val ramadanIftarEnabled: Boolean = false
 )
 
 data class SavedBootScheduleState(
@@ -35,6 +37,8 @@ object SmartRemindersStore {
     private const val KEY_MORNING_ADHKAR = "morning_adhkar_enabled"
     private const val KEY_EVENING_ADHKAR = "evening_adhkar_enabled"
     private const val KEY_FRIDAY_SUNNAH = "friday_sunnah_enabled"
+    private const val KEY_RAMADAN_SUHOOR = "ramadan_suhoor_enabled"
+    private const val KEY_RAMADAN_IFTAR = "ramadan_iftar_enabled"
 
     private const val KEY_ADHAN_ENABLED = "boot_adhan_enabled"
     private const val KEY_MUEZZIN_ID = "boot_muezzin_id"
@@ -58,7 +62,9 @@ object SmartRemindersStore {
             prePrayerEnabled = prefs.getBoolean(KEY_PRE_PRAYER, true),
             morningAdhkarEnabled = prefs.getBoolean(KEY_MORNING_ADHKAR, true),
             eveningAdhkarEnabled = prefs.getBoolean(KEY_EVENING_ADHKAR, true),
-            fridaySunnahEnabled = prefs.getBoolean(KEY_FRIDAY_SUNNAH, true)
+            fridaySunnahEnabled = prefs.getBoolean(KEY_FRIDAY_SUNNAH, true),
+            ramadanSuhoorEnabled = prefs.getBoolean(KEY_RAMADAN_SUHOOR, false),
+            ramadanIftarEnabled = prefs.getBoolean(KEY_RAMADAN_IFTAR, false)
         )
         _config.value = loaded
         return loaded
@@ -72,6 +78,8 @@ object SmartRemindersStore {
             .putBoolean(KEY_MORNING_ADHKAR, updated.morningAdhkarEnabled)
             .putBoolean(KEY_EVENING_ADHKAR, updated.eveningAdhkarEnabled)
             .putBoolean(KEY_FRIDAY_SUNNAH, updated.fridaySunnahEnabled)
+            .putBoolean(KEY_RAMADAN_SUHOOR, updated.ramadanSuhoorEnabled)
+            .putBoolean(KEY_RAMADAN_IFTAR, updated.ramadanIftarEnabled)
             .apply()
         _config.value = updated
         SakinaAlarmScheduler.rescheduleAllFromSavedState(context)

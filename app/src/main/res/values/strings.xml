@@ -6,4 +6,6 @@
     <string name="widget_compact_description">ويدجت زجاجي مضغوط يعرض الصلاة القادمة والمدينة بثيمات ليكود جلاس وأويل جلاس</string>
     <string name="widget_ayah_label">سكينة • آية اليوم</string>
     <string name="widget_ayah_description">ويدجت زجاجي يعرض آيات قرآنية مطمئنة للقلب مع إمكانية التبديل بلمسة واحدة</string>
+    <string name="widget_ramadan_label">سكينة • عدّاد رمضان والعيد</string>
+    <string name="widget_ramadan_description">ويدجت زجاجي يعرض المتبقي على رمضان والعيد القادم متزامن مع تعديل رؤية الهلال</string>
 </resources>

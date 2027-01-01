@@ -51,6 +51,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <service
+            android:name=".data.audio.QuranPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <receiver
             android:name=".notifications.SakinaAlarmReceiver"
             android:exported="false" />
@@ -100,6 +105,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/sakina_ayah_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SakinaRamadanWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_ramadan_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sakina_ramadan_widget_info" />
         </receiver>
     </application>
 

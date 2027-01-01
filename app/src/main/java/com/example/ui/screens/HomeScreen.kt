@@ -71,6 +71,8 @@ import com.example.data.model.PrayerStatus
 import com.example.data.model.UserPersona
 import com.example.data.model.UserProfile
 import com.example.data.remote.PrayerTimesClient
+import com.example.ui.components.RamadanAndEidCountdownRow
+import com.example.ui.components.RamadanZinaGarlandBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.EmergencyCrimson
 import com.example.ui.theme.EmergencyCrimsonDark
@@ -94,6 +96,7 @@ fun HomeScreen(
     onOpenWidgetThemes: () -> Unit,
     onOpenQiblaCompass: () -> Unit,
     onOpenWeeklyInsights: () -> Unit,
+    onOpenRamadanHub: () -> Unit = {},
     onAwardKidsDeed: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -108,6 +111,11 @@ fun HomeScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 0. Festive Ramadan Zina Garland Decor (زينة رمضان)
+        item {
+            RamadanZinaGarlandBanner()
+        }
+
         // 1. Greeting Hero Card
         item {
             Card(
@@ -145,7 +153,12 @@ fun HomeScreen(
             }
         }
 
-        // 1.5 Live Next Prayer, Adhan & Salawat Device Alerts Banner
+        // 1.2 Dual Joyful Live Countdowns: Ramadan & Eid
+        item {
+            RamadanAndEidCountdownRow(onOpenRamadanHub = onOpenRamadanHub)
+        }
+
+        // 1.5 Prominent Next Prayer, Adhan & Auto-Location Settings Card
         item {
             val city = remember(profile.prayerCityId) { PrayerTimesClient.cityById(profile.prayerCityId) }
             val muezzin = remember(profile.selectedMuezzinId) { PrayerTimesClient.muezzinById(profile.selectedMuezzinId) }
@@ -361,7 +374,7 @@ private fun NextPrayerAdhanBannerCard(
             ) {
                 Text(
                     text = buildString {
-                        append(if (adhanEnabled) "الأذان مفعّل ($muezzinNameAr)" else "اضغط لضبط صوت المؤذن والأذان")
+                        append(if (adhanEnabled) "الأذان مفعّل ($muezzinNameAr)" else "الأذان غير مفعّل — اضغط لتشغيله")
                         if (salawatEnabled) {
                             append(" • صلِّ على محمد كل $salawatIntervalMinutes د")
                         }
@@ -369,6 +382,26 @@ private fun NextPrayerAdhanBannerCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            Button(
+                onClick = onClick,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("home_open_prayer_settings_primary_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsActive,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "إعدادات الصلاة والأذان والموقع التلقائي",
+                    fontWeight = FontWeight.Bold
                 )
             }
 

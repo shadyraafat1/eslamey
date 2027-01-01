@@ -1,7 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +26,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
@@ -33,10 +44,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.TextDecrease
+import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,12 +67,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -99,8 +116,12 @@ fun QuranScreen(
     val isLoadingTafsir by quranViewModel.isLoadingTafsir.collectAsStateWithLifecycle()
     val tafsirError by quranViewModel.tafsirError.collectAsStateWithLifecycle()
     val downloadingKeys by quranViewModel.downloadingKeys.collectAsStateWithLifecycle()
+    val downloadProgress by quranViewModel.downloadProgress.collectAsStateWithLifecycle()
     val downloadedKeys by quranViewModel.downloadedKeys.collectAsStateWithLifecycle()
+    val offlineBytesTotal by quranViewModel.offlineBytesTotal.collectAsStateWithLifecycle()
+    val cachedTextSurahs by quranViewModel.cachedTextSurahs.collectAsStateWithLifecycle()
     val bookmark by quranViewModel.bookmark.collectAsStateWithLifecycle()
+    var showOfflineOnly by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         quranViewModel.syncOfflineIndex(context)
@@ -117,16 +138,59 @@ fun QuranScreen(
         BackHandler { quranViewModel.closeSurahReader() }
     }
 
+    val currentAudioKey = OfflineAudioCache.surahKey(
+        audioState.selectedReciter.id,
+        audioState.currentSurahNumber
+    )
+
     Column(modifier = modifier.fillMaxSize()) {
-        // Real Sticky Audio Player Bar (MP3Quran API / Offline Cache)
+        // Real Sticky Background Audio Player Bar (Screen-off MediaPlayback Service + Offline Download)
         QuranAudioPlayerCard(
             audioState = audioState,
             reciters = reciters,
-            onSelectReciter = { quranViewModel.selectReciter(it) },
-            onTogglePlayPause = { quranViewModel.togglePlayPause() },
-            onSeekTo = { quranViewModel.seekTo(it) },
+            isCurrentDownloaded = currentAudioKey in downloadedKeys,
+            isCurrentDownloading = currentAudioKey in downloadingKeys,
+            currentDownloadPct = downloadProgress[currentAudioKey] ?: 0,
+            onSelectReciter = { quranViewModel.selectReciter(context, it) },
+            onTogglePlayPause = { quranViewModel.togglePlayPause(context) },
+            onSeekTo = { quranViewModel.seekTo(context, it) },
             onNextSurah = { quranViewModel.playNextSurah(context) },
-            onPrevSurah = { quranViewModel.playPreviousSurah(context) }
+            onPrevSurah = { quranViewModel.playPreviousSurah(context) },
+            onStopService = { quranViewModel.stopBackgroundPlayback(context) },
+            onSetSleepTimer = { mins -> quranViewModel.setSleepTimer(context, mins) },
+            onDownloadCurrent = {
+                quranViewModel.downloadSurahOffline(context, audioState.currentSurahNumber) { ok ->
+                    Toast.makeText(
+                        context,
+                        if (ok) "تم تحميل ${audioState.currentSurahName} للاستماع بدون إنترنت"
+                        else "تعذر التحميل، تحقق من اتصال الإنترنت",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onExportCurrentToDownloads = {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    Toast.makeText(
+                        context,
+                        "الحفظ في مجلد ملفات الهاتف يتطلب أندرويد 10 أو أحدث؛ تم حفظ التلاوة داخل التطبيق أوفلاين.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    quranViewModel.downloadSurahOffline(context, audioState.currentSurahNumber)
+                } else {
+                    quranViewModel.exportSurahToDeviceDownloads(
+                        context = context,
+                        surahNumber = audioState.currentSurahNumber,
+                        surahName = audioState.currentSurahName
+                    ) { ok ->
+                        Toast.makeText(
+                            context,
+                            if (ok) "تم حفظ التلاوة في مجلد Downloads/Sakina على هاتفك"
+                            else "تعذر حفظ الملف على الجهاز",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
         )
 
         if (selectedSurahState != null) {
@@ -139,14 +203,15 @@ fun QuranScreen(
                 reciterId = audioState.selectedReciter.id,
                 downloadingKeys = downloadingKeys,
                 downloadedKeys = downloadedKeys,
+                cachedTextSurahs = cachedTextSurahs,
                 onBack = { quranViewModel.closeSurahReader() },
                 onPlayAudio = { surah -> quranViewModel.playSurah(context, surah.number, surah.name) },
-                onRequestTafsir = { surahNum -> quranViewModel.ensureTafsirLoaded(surahNum) },
+                onRequestTafsir = { surahNum -> quranViewModel.ensureTafsirLoaded(surahNum, context) },
                 onBookmarkAyah = { surah, ayahNum, page ->
                     quranViewModel.saveBookmark(context, surah.number, surah.name, ayahNum, page)
                 },
                 onDownloadSurah = { surahNum -> quranViewModel.downloadSurahOffline(context, surahNum) },
-                onRetry = { quranViewModel.openSurah(profile.lastReadSurah.toInt()) },
+                onRetry = { quranViewModel.openSurah(profile.lastReadSurah.toInt(), context) },
                 onMarkPagesRead = { onLogDailyWird(projection.pagesPerDay) }
             )
         } else {
@@ -161,7 +226,7 @@ fun QuranScreen(
                         Card(
                             onClick = {
                                 onSurahOpened(bm.surahNumber)
-                                quranViewModel.openSurah(bm.surahNumber)
+                                quranViewModel.openSurah(bm.surahNumber, context)
                             },
                             shape = RoundedCornerShape(18.dp),
                             colors = CardDefaults.cardColors(
@@ -217,21 +282,72 @@ fun QuranScreen(
                     )
                 }
 
-                // Search 114 Surahs
+                // Search 114 Surahs + Offline Downloads Filter
                 item {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { quranViewModel.updateSearchQuery(it) },
-                        label = { Text("ابحث في السور الـ 114...") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Search, contentDescription = "بحث")
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("quran_search_input")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { quranViewModel.updateSearchQuery(it) },
+                            label = { Text("ابحث في السور الـ 114...") },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = "بحث")
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quran_search_input")
+                        )
+
+                        val downloadedForReciterCount = downloadedKeys.count {
+                            it.startsWith("quran_${audioState.selectedReciter.id}_")
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            item {
+                                FilterChip(
+                                    selected = !showOfflineOnly,
+                                    onClick = { showOfflineOnly = false },
+                                    label = { Text("كل السور (114)") },
+                                    modifier = Modifier.height(48.dp)
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = showOfflineOnly,
+                                    onClick = { showOfflineOnly = true },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OfflinePin,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text("المحفوظة أوفلاين ($downloadedForReciterCount)") },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("quran_offline_filter_chip")
+                                )
+                            }
+                            if (offlineBytesTotal > 0L) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                    ) {
+                                        Text(
+                                            text = "المحفوظ: ${OfflineAudioCache.formatBytesLabelAr(offlineBytesTotal)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 when (val state = surahsState) {
@@ -262,11 +378,31 @@ fun QuranScreen(
                     }
 
                     is UiState.Success -> {
-                        val filtered = state.data.filter {
-                            searchQuery.isBlank() ||
-                                it.name.contains(searchQuery, ignoreCase = true) ||
-                                it.englishName.contains(searchQuery, ignoreCase = true) ||
-                                it.number.toString() == searchQuery.trim()
+                        val filtered = state.data.filter { surah ->
+                            val matchesSearch = searchQuery.isBlank() ||
+                                surah.name.contains(searchQuery, ignoreCase = true) ||
+                                surah.englishName.contains(searchQuery, ignoreCase = true) ||
+                                surah.number.toString() == searchQuery.trim()
+                            val key = OfflineAudioCache.surahKey(audioState.selectedReciter.id, surah.number)
+                            val matchesOffline = !showOfflineOnly || downloadedKeys.contains(key)
+                            matchesSearch && matchesOffline
+                        }
+
+                        if (filtered.isEmpty() && showOfflineOnly) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "لم تحمّل سوراً بصوت ${audioState.selectedReciter.nameAr} بعد. اضغط على أيقونة التحميل بجانب أي سورة لحفظها على جهازك.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(20.dp)
+                                    )
+                                }
+                            }
                         }
 
                         items(filtered, key = { it.number }) { surah ->
@@ -276,16 +412,28 @@ fun QuranScreen(
                                 isPlayingThis = audioState.currentSurahNumber == surah.number && audioState.isPlaying,
                                 isDownloaded = downloadedKeys.contains(key),
                                 isDownloading = downloadingKeys.contains(key),
+                                downloadPct = downloadProgress[key] ?: 0,
                                 onOpenText = {
                                     onSurahOpened(surah.number)
-                                    quranViewModel.openSurah(surah.number)
+                                    quranViewModel.openSurah(surah.number, context)
                                 },
                                 onPlayAudio = {
                                     onSurahOpened(surah.number)
                                     quranViewModel.playSurah(context, surah.number, surah.name)
                                 },
                                 onDownloadOffline = {
-                                    quranViewModel.downloadSurahOffline(context, surah.number)
+                                    quranViewModel.downloadSurahOffline(context, surah.number) { ok ->
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "تم حفظ ${surah.name} أوفلاين بنجاح"
+                                            else "تعذر تحميل ${surah.name} حالياً",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                },
+                                onDeleteOffline = {
+                                    quranViewModel.deleteDownloadedSurah(context, surah.number)
+                                    Toast.makeText(context, "تم حذف ملف ${surah.name}", Toast.LENGTH_SHORT).show()
                                 }
                             )
                         }
@@ -408,12 +556,20 @@ private fun KhatmPlannerCard(
 private fun QuranAudioPlayerCard(
     audioState: AudioPlayerState,
     reciters: List<ReciterOption>,
+    isCurrentDownloaded: Boolean,
+    isCurrentDownloading: Boolean,
+    currentDownloadPct: Int,
     onSelectReciter: (ReciterOption) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onNextSurah: () -> Unit,
-    onPrevSurah: () -> Unit
+    onPrevSurah: () -> Unit,
+    onStopService: () -> Unit,
+    onSetSleepTimer: (Int) -> Unit,
+    onDownloadCurrent: () -> Unit,
+    onExportCurrentToDownloads: () -> Unit
 ) {
+    var showSleepTimerRow by remember { mutableStateOf(false) }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp,
@@ -463,12 +619,27 @@ private fun QuranAudioPlayerCard(
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1
                     )
-                    Text(
-                        text = audioState.selectedReciter.nameAr,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Headphones,
+                            contentDescription = null,
+                            tint = if (audioState.isPlaying) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = buildString {
+                                append(audioState.selectedReciter.nameAr)
+                                if (audioState.isPlayingOffline) append(" • أوفلاين")
+                                else if (audioState.isPlaying) append(" • يعمل والشاشة مقفولة")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (audioState.isPlaying) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -515,6 +686,151 @@ private fun QuranAudioPlayerCard(
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "السورة التالية"
+                        )
+                    }
+
+                    if (audioState.isPlaying || audioState.isLoading) {
+                        IconButton(
+                            onClick = onStopService,
+                            modifier = Modifier.testTag("audio_stop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "إيقاف التشغيل في الخلفية",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Quick Offline Download & Save to Phone Downloads Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onDownloadCurrent,
+                    enabled = !isCurrentDownloading && !isCurrentDownloaded,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("player_download_current_button")
+                ) {
+                    Icon(
+                        imageVector = if (isCurrentDownloaded) Icons.Rounded.OfflinePin else Icons.Rounded.DownloadForOffline,
+                        contentDescription = null,
+                        tint = if (isCurrentDownloaded) StatusOnTimeGreen else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            isCurrentDownloaded -> "محفوظة أوفلاين ✓"
+                            isCurrentDownloading -> if (currentDownloadPct > 0) "تحميل $currentDownloadPct%" else "جاري التحميل..."
+                            else -> "تحميل أوفلاين"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onExportCurrentToDownloads,
+                    enabled = !isCurrentDownloading,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("player_export_downloads_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FolderCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "حفظ في ملفات الهاتف",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Sleep Timer Toggle + Presets (Off / 15m / 30m / 60m / End of Surah)
+            val sleepActive = audioState.stopAfterCurrentSurah || audioState.sleepTimerRemainingSec > 0
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = sleepActive || showSleepTimerRow,
+                    onClick = { showSleepTimerRow = !showSleepTimerRow },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = "مؤقت النوم",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = when {
+                                audioState.stopAfterCurrentSurah -> "مؤقت النوم: نهاية السورة"
+                                audioState.sleepTimerRemainingSec > 0 -> {
+                                    val mins = audioState.sleepTimerRemainingSec / 60
+                                    val secs = audioState.sleepTimerRemainingSec % 60
+                                    "مؤقت النوم: %02d:%02d".format(mins, secs)
+                                }
+                                else -> "مؤقت النوم"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("player_sleep_timer_toggle")
+                )
+                if (sleepActive) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onSetSleepTimer(0) },
+                        label = { Text("إلغاء المؤقت", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.height(48.dp)
+                    )
+                }
+            }
+
+            if (showSleepTimerRow) {
+                val presets = listOf(
+                    0 to "إيقاف",
+                    15 to "15 د",
+                    30 to "30 د",
+                    60 to "60 د",
+                    -1 to "نهاية السورة"
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(presets) { (mins, label) ->
+                        val isSelected = when {
+                            mins == 0 -> !sleepActive
+                            mins < 0 -> audioState.stopAfterCurrentSurah
+                            else -> !audioState.stopAfterCurrentSurah && audioState.sleepTimerRemainingSec in ((mins - 1) * 60 + 1)..(mins * 60)
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                onSetSleepTimer(mins)
+                                showSleepTimerRow = false
+                            },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("sleep_timer_preset_$mins")
                         )
                     }
                 }
@@ -585,9 +901,11 @@ private fun SurahListRow(
     isPlayingThis: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    downloadPct: Int,
     onOpenText: () -> Unit,
     onPlayAudio: () -> Unit,
-    onDownloadOffline: () -> Unit
+    onDownloadOffline: () -> Unit,
+    onDeleteOffline: () -> Unit
 ) {
     val revelationAr = if (surah.revelationType.equals("Meccan", ignoreCase = true)) "مكية" else "مدنية"
 
@@ -632,34 +950,49 @@ private fun SurahListRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (isDownloaded) "$revelationAr • ${surah.numberOfAyahs} آية • محفوظة أوفلاين"
-                    else "$revelationAr • ${surah.numberOfAyahs} آية",
+                    text = when {
+                        isDownloading -> if (downloadPct > 0) "جاري التحميل... $downloadPct%" else "جاري التحميل..."
+                        isDownloaded -> "$revelationAr • ${surah.numberOfAyahs} آية • محفوظة أوفلاين"
+                        else -> "$revelationAr • ${surah.numberOfAyahs} آية"
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isDownloaded) StatusOnTimeGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isDownloading -> MaterialTheme.colorScheme.primary
+                        isDownloaded -> StatusOnTimeGreen
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
-            IconButton(
-                onClick = onDownloadOffline,
-                enabled = !isDownloading && !isDownloaded,
-                modifier = Modifier.testTag("download_surah_${surah.number}")
-            ) {
-                when {
-                    isDownloading -> CircularProgressIndicator(
-                        strokeWidth = 2.dp,
+            if (isDownloaded) {
+                IconButton(
+                    onClick = onDeleteOffline,
+                    modifier = Modifier.testTag("delete_surah_${surah.number}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "حذف ${surah.name} من الجهاز",
+                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
                         modifier = Modifier.size(20.dp)
                     )
-
-                    isDownloaded -> Icon(
-                        imageVector = Icons.Rounded.OfflinePin,
-                        contentDescription = "محفوظة للاستماع بدون إنترنت",
-                        tint = StatusOnTimeGreen
-                    )
-
-                    else -> Icon(
-                        imageVector = Icons.Rounded.DownloadForOffline,
-                        contentDescription = "تحميل ${surah.name} للاستماع بدون إنترنت",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onDownloadOffline,
+                    enabled = !isDownloading,
+                    modifier = Modifier.testTag("download_surah_${surah.number}")
+                ) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.DownloadForOffline,
+                            contentDescription = "تحميل ${surah.name} للاستماع بدون إنترنت",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             IconButton(
@@ -693,6 +1026,7 @@ private fun SurahReaderView(
     reciterId: String,
     downloadingKeys: Set<String>,
     downloadedKeys: Set<String>,
+    cachedTextSurahs: Set<Int>,
     onBack: () -> Unit,
     onPlayAudio: (SurahDetail) -> Unit,
     onRequestTafsir: (Int) -> Unit,
@@ -701,9 +1035,21 @@ private fun SurahReaderView(
     onRetry: () -> Unit,
     onMarkPagesRead: () -> Unit
 ) {
+    val context = LocalContext.current
     var expandedTafsirAyah by remember { mutableStateOf<Int?>(null) }
+    var ayahFontSizeSp by remember { mutableFloatStateOf(24f) }
+    var calmNightMode by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val readerBgColor = if (calmNightMode) Color(0xFF151B18) else Color.Transparent
+    val cardBgColor = if (calmNightMode) Color(0xFF1E2723) else MaterialTheme.colorScheme.surface
+    val ayahTextColor = if (calmNightMode) Color(0xFFEFE8D5) else MaterialTheme.colorScheme.onSurface
+    val metaTextColor = if (calmNightMode) Color(0xFFB6C2B9) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(readerBgColor)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -768,6 +1114,85 @@ private fun SurahReaderView(
             }
         }
 
+        // Reader Toolbar: Font Size (A- / A+), Calm Night Mode, Offline Text Badge
+        if (state is UiState.Success) {
+            val isTextCached = state.data.number in cachedTextSurahs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { ayahFontSizeSp = (ayahFontSizeSp - 2f).coerceAtLeast(18f) },
+                        modifier = Modifier.testTag("reader_font_decrease")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TextDecrease,
+                            contentDescription = "تصغير خط المصحف",
+                            tint = ayahTextColor
+                        )
+                    }
+                    Text(
+                        text = "${ayahFontSizeSp.toInt()}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ayahTextColor
+                    )
+                    IconButton(
+                        onClick = { ayahFontSizeSp = (ayahFontSizeSp + 2f).coerceAtMost(34f) },
+                        modifier = Modifier.testTag("reader_font_increase")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TextIncrease,
+                            contentDescription = "تكبير خط المصحف",
+                            tint = ayahTextColor
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isTextCached) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = StatusOnTimeGreen.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "متاح أوفلاين",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusOnTimeGreen,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    FilterChip(
+                        selected = calmNightMode,
+                        onClick = { calmNightMode = !calmNightMode },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (calmNightMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = "وضع القراءة الليلي",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (calmNightMode) "نهاري" else "ليلي هادئ",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("reader_night_mode_toggle")
+                    )
+                }
+            }
+        }
+
         when (state) {
             is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -797,9 +1222,9 @@ private fun SurahReaderView(
                             Text(
                                 text = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
                                 fontFamily = AmiriFontFamily,
-                                fontSize = 24.sp,
+                                fontSize = (ayahFontSizeSp + 2f).sp,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (calmNightMode) Color(0xFFD5E3C8) else MaterialTheme.colorScheme.primary,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -815,10 +1240,16 @@ private fun SurahReaderView(
 
                         Card(
                             shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = CardDefaults.cardColors(containerColor = cardBgColor),
                             border = BorderStroke(
                                 width = if (isBookmarked) 1.5.dp else 1.dp,
-                                color = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                color = if (isBookmarked) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else if (calmNightMode) {
+                                    Color(0xFF314039)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                }
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -826,9 +1257,9 @@ private fun SurahReaderView(
                                 Text(
                                     text = "${ayah.text} ﴿${ayah.numberInSurah}﴾",
                                     fontFamily = AmiriFontFamily,
-                                    fontSize = 24.sp,
-                                    lineHeight = 44.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontSize = ayahFontSizeSp.sp,
+                                    lineHeight = (ayahFontSizeSp * 1.85f).sp,
+                                    color = ayahTextColor,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(8.dp))
@@ -838,9 +1269,9 @@ private fun SurahReaderView(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "الجزء ${ayah.juz} • الصفحة ${ayah.page}",
+                                        text = "الجزء ${ayah.juz} • ص ${ayah.page}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = metaTextColor
                                     )
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         FilterChip(
@@ -853,7 +1284,7 @@ private fun SurahReaderView(
                                                     onRequestTafsir(surah.number)
                                                 }
                                             },
-                                            label = { Text("التفسير الميسّر", style = MaterialTheme.typography.labelSmall) },
+                                            label = { Text("التفسير", style = MaterialTheme.typography.labelSmall) },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.MenuBook,
@@ -866,13 +1297,30 @@ private fun SurahReaderView(
                                                 .testTag("ayah_tafsir_${ayah.numberInSurah}")
                                         )
                                         IconButton(
+                                            onClick = {
+                                                val formatted = "﴿ ${ayah.text} ﴾\n\n— ${surah.name} • آية ${ayah.numberInSurah} (ص ${ayah.page})\nتطبيق سكينة"
+                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_TEXT, formatted)
+                                                }
+                                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة الآية الكريمة"))
+                                            },
+                                            modifier = Modifier.testTag("ayah_share_${ayah.numberInSurah}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "مشاركة الآية الكريمة",
+                                                tint = metaTextColor
+                                            )
+                                        }
+                                        IconButton(
                                             onClick = { onBookmarkAyah(surah, ayah.numberInSurah, ayah.page) },
                                             modifier = Modifier.testTag("ayah_bookmark_${ayah.numberInSurah}")
                                         ) {
                                             Icon(
                                                 imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                                                 contentDescription = if (isBookmarked) "آية محفوظة بالعلامة" else "حفظ علامة القراءة هنا",
-                                                tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = if (isBookmarked) MaterialTheme.colorScheme.secondary else metaTextColor
                                             )
                                         }
                                     }

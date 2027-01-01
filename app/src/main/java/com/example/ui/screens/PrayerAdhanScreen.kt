@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,6 +98,7 @@ import com.example.notifications.SakinaAlarmScheduler
 import com.example.notifications.SakinaNotificationHelper
 import com.example.notifications.SmartRemindersStore
 import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.StatusOnTimeGreen
 import com.example.viewmodel.PrayerAdhanViewModel
 import com.example.viewmodel.UiState
 import kotlinx.coroutines.launch
@@ -184,14 +186,15 @@ fun PrayerAdhanScreen(
             val resolved = LocationQiblaHelper.fetchCurrentLocation(context)
             isDetectingGps = false
             if (resolved != null) {
-                gpsStatusMessage = "تم ضبط المواقيت تلقائياً حسب موقعك: ${resolved.labelAr}"
+                gpsStatusMessage = "تم تحديد بلدك وموقعك تلقائياً: ${resolved.labelAr}"
                 prayerAdhanViewModel.loadTimingsForCoordinates(
                     latitude = resolved.latitude,
                     longitude = resolved.longitude,
                     labelAr = resolved.labelAr,
                     context = context,
                     adhanEnabled = profile.adhanNotificationsEnabled,
-                    muezzinId = profile.selectedMuezzinId
+                    muezzinId = profile.selectedMuezzinId,
+                    method = resolved.calculationMethod
                 )
             } else {
                 gpsStatusMessage = "تعذر قراءة الموقع من الـ GPS حالياً. تأكد من تفعيل الموقع أو اختر مدينتك من القائمة."
@@ -482,7 +485,7 @@ fun PrayerAdhanScreen(
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text("ضبط بالـ GPS", maxLines = 1)
+                            Text("تحديد بلدي تلقائياً", maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -753,6 +756,46 @@ fun PrayerAdhanScreen(
                                     Text("إيقاف")
                                 }
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                    Toast.makeText(
+                                        context,
+                                        "ميزة التصدير إلى ملفات الهاتف تتطلب أندرويد 10 أو أحدث؛ تم حفظ الصوت داخل التطبيق للعمل أوفلاين.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    prayerAdhanViewModel.downloadMuezzinOffline(context, selectedMuezzin)
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "جاري حفظ أذان ${selectedMuezzin.nameAr} في Downloads/Sakina...",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    prayerAdhanViewModel.exportMuezzinToDeviceDownloads(context, selectedMuezzin) { ok ->
+                                        val msg = if (ok) {
+                                            "تم حفظ الأذان في مجلد Downloads/Sakina بنجاح!"
+                                        } else {
+                                            "تعذر تصدير الأذان حالياً. تأكد من اتصالك بالإنترنت."
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("export_adhan_downloads_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "حفظ الأذان في ملفات الهاتف",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("حفظ أذان ${selectedMuezzin.nameAr} في ملفات الهاتف")
                         }
                     }
                 }
@@ -1072,6 +1115,9 @@ fun PrayerAdhanScreen(
                                 val selected = idx == activeReciterIdx
                                 val isPlayingThis = soundState.playingSalawatIndex == idx && !soundState.isLoadingSalawat
                                 val isLoadingThis = soundState.playingSalawatIndex == idx && soundState.isLoadingSalawat
+                                val salawatOfflineKey = OfflineAudioCache.salawatKey(reciter.id)
+                                val isSalawatCached = salawatOfflineKey in downloadedKeys
+                                val isSalawatDownloading = salawatOfflineKey in downloadingKeys
                                 Surface(
                                     onClick = { onSelectSalawatPhrase(idx) },
                                     shape = RoundedCornerShape(16.dp),
@@ -1090,7 +1136,7 @@ fun PrayerAdhanScreen(
                                         .testTag("salawat_phrase_$idx")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
@@ -1117,10 +1163,47 @@ fun PrayerAdhanScreen(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = reciter.subtitleAr,
+                                                text = if (isSalawatCached) {
+                                                    "${reciter.subtitleAr} • محفوظ بدون إنترنت"
+                                                } else {
+                                                    reciter.subtitleAr
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (!isSalawatDownloading) {
+                                                    prayerAdhanViewModel.downloadSalawatOffline(context, reciter) { ok ->
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (ok) "تم حفظ صوت التذكير ليعمل بدون إنترنت!" else "تعذر تحميل الصوت حالياً.",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("salawat_download_$idx")
+                                        ) {
+                                            when {
+                                                isSalawatDownloading -> CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+
+                                                isSalawatCached -> Icon(
+                                                    imageVector = Icons.Rounded.DownloadDone,
+                                                    contentDescription = "محفوظ بدون إنترنت",
+                                                    tint = StatusOnTimeGreen
+                                                )
+
+                                                else -> Icon(
+                                                    imageVector = Icons.Rounded.Download,
+                                                    contentDescription = "حفظ صوت التذكير بدون إنترنت",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { prayerAdhanViewModel.previewSalawatReciter(context, idx) },
@@ -1147,6 +1230,41 @@ fun PrayerAdhanScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        val activeSalawat = PrayerTimesClient.salawatByIndex(activeReciterIdx)
+                        val isActiveSalawatCached = OfflineAudioCache.salawatKey(activeSalawat.id) in downloadedKeys
+                        val isActiveSalawatDownloading = OfflineAudioCache.salawatKey(activeSalawat.id) in downloadingKeys
+                        if (!isActiveSalawatCached) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (!isActiveSalawatDownloading) {
+                                        prayerAdhanViewModel.downloadSalawatOffline(context, activeSalawat) { ok ->
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "تم حفظ تلاوة الصلاة على النبي ﷺ ليعمل بدون إنترنت!" else "تعذر تحميل الصوت حالياً.",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                enabled = !isActiveSalawatDownloading,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("salawat_cache_selected_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "حفظ صوت التذكير بدون إنترنت",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isActiveSalawatDownloading) "جاري الحفظ أوفلاين..." else "حفظ صوت التذكير بدون إنترنت"
+                                )
                             }
                         }
 

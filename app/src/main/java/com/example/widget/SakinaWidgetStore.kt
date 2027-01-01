@@ -152,4 +152,48 @@ object SakinaWidgetStore {
         load(context)
         SakinaHomeWidgetProvider.updateAllWidgets(context)
     }
+
+    /**
+     * Recomputes the next upcoming prayer from saved boot timings and updates all home widgets.
+     */
+    fun refreshNextPrayerFromSavedTimings(context: Context) {
+        val boot = com.example.notifications.SmartRemindersStore.loadBootSnapshot(context)
+        val timings = boot.timings
+        val now = System.currentTimeMillis()
+        val entries = listOf(
+            "الفجر" to timings.fajr,
+            "الظهر" to timings.dhuhr,
+            "العصر" to timings.asr,
+            "المغرب" to timings.maghrib,
+            "العشاء" to timings.isha
+        )
+
+        var bestName = "الفجر"
+        var bestRaw = timings.fajr
+        var bestDiff = Long.MAX_VALUE
+
+        for ((name, raw) in entries) {
+            val trigger = com.example.notifications.SakinaAlarmScheduler.parseNextTriggerMillis(raw, now) ?: continue
+            val diff = trigger - now
+            if (diff in 1L until bestDiff) {
+                bestDiff = diff
+                bestName = name
+                bestRaw = raw
+            }
+        }
+
+        val formattedNext = com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(bestRaw)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_NEXT_NAME, bestName)
+            .putString(KEY_NEXT_TIME, formattedNext)
+            .putString(KEY_FAJR, com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(timings.fajr))
+            .putString(KEY_DHUHR, com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(timings.dhuhr))
+            .putString(KEY_ASR, com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(timings.asr))
+            .putString(KEY_MAGHRIB, com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(timings.maghrib))
+            .putString(KEY_ISHA, com.example.viewmodel.PrayerAdhanViewModel.formatTo12HourAr(timings.isha))
+            .apply()
+        load(context)
+        SakinaHomeWidgetProvider.updateAllWidgets(context)
+    }
 }

@@ -213,6 +213,34 @@ data class AyahItem(
 )
 
 @JsonClass(generateAdapter = true)
+data class QuranSearchResponse(
+    val code: Int = 200,
+    val status: String = "",
+    val data: QuranSearchData? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class QuranSearchData(
+    val count: Int = 0,
+    val matches: List<QuranSearchMatch> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class QuranSearchMatch(
+    val number: Int = 1,
+    val text: String = "",
+    val numberInSurah: Int = 1,
+    val surah: QuranSearchSurah = QuranSearchSurah()
+)
+
+@JsonClass(generateAdapter = true)
+data class QuranSearchSurah(
+    val number: Int = 1,
+    val name: String = "",
+    val englishName: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class Mp3QuranRecitersResponse(
     val reciters: List<Mp3QuranReciterDto> = emptyList()
 )
